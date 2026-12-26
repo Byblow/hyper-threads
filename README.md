@@ -1,2 +1,65 @@
-# hyper-threads
-Parallel focus-thread workspace for Grok Bot — run multiple coding/product workstreams side-by-side without tangling one linear chat.
+# Hyper-Threads
+
+**Parallel focus-thread workspace for Grok Bot** — run multiple coding, design, and product workstreams side-by-side without tangling everything into one linear chat.
+
+## Why Hyper-Threads?
+
+When you ship fast with AI agents, a single chat thread quickly turns into chaos: a landing page tweak gets buried under a Stripe billing question, a mobile performance trace, and a launch checklist.
+
+Hyper-Threads gives each workstream its own collapsible **Focus column**:
+- **Parallel Focus Columns** — One column stays expanded as a focused chat while the other columns sit beside it as compact strips showing live status pills (`Preview Ready`, `Needs Decision`, `Working`).
+- **Unread Pulse** — When Grok Bot finishes a task or needs your decision in another thread, that column pulses softly so you never lose track of what's waiting on you.
+- **Instant Cached Tab Switching** — Every Focus thread is cached in memory and prefetched in the background for zero-lag switching on desktop and mobile.
+- **Cross-Device Last-Thread Sync** — Log in from your laptop or phone and jump straight back to the Focus thread you were viewing last.
+- **Smart Top-of-Latest-Message Scroll Lock** — Opening a thread aligns the top of the latest message into view, then holds your exact scroll position the moment you start reading.
+- **Mobile-First Compose** — Press `Enter` for new lines without accidental sends; tap the double-tap-proof Send button for instant optimistic bubbles with server-side deduplication.
+- **Screenshots & Short Videos** — Drop screenshots or short screen recordings (MP4, MOV, WebM up to 50 MB) straight into a thread via signed Supabase Storage uploads.
+- **Per-Thread Drafts & Archive** — Unsent drafts stay isolated per Focus column, and finished threads tuck neatly into the archive.
+
+---
+
+## Try it in 10 seconds (Demo Mode)
+
+No Supabase account or webhook required — run with built-in sample threads and simulated Grok Bot replies:
+
+```bash
+npm install
+DEMO_MODE=true npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) and switch between threads, scroll long replies, or send a message to watch a simulated reply arrive with an unread pulse.
+
+---
+
+## 3-Step Production Setup (100% Private)
+
+### 1. Create a Supabase project & run the schema
+1. Create a free project at [supabase.com](https://supabase.com).
+2. Open **SQL Editor -> New query**, paste the contents of [`supabase/schema.sql`](./supabase/schema.sql), and click **Run**.
+3. Copy your **Project URL** and **Service Role Key** from **Project Settings -> API**.
+
+### 2. Deploy your private instance
+Hand this repository to your own Grok Bot to deploy on **Grok Build** (which automatically wraps your app in a private identity gate), or deploy to **Vercel** / any Node host with the environment variables from [`.env.example`](./.env.example):
+
+- `SUPABASE_URL` (or `NEXT_PUBLIC_SUPABASE_URL`)
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `HT_WEBHOOK_URL` & `HT_WEBHOOK_SIGNING_SECRET` (from Step 3)
+- `DEMO_MODE=false`
+
+### 3. Connect your Grok Bot webhook routine
+1. Ask your Grok Bot to create a **webhook-triggered routine** (copy its webhook URL and signing secret into `HT_WEBHOOK_URL` and `HT_WEBHOOK_SIGNING_SECRET`).
+2. Whenever you send a message in any Focus column, Hyper-Threads immediately saves it to Supabase and sends a signed `POST` payload (`X-HyperThreads-Signature`) containing the thread metadata, your message, and recent context.
+3. Your Grok Bot handles the work for that Focus thread, inserts its reply into `public.ht_messages`, and sets `status = 'ready'` (or `'needs_decision'`) with `has_unread_pulse = true` on `public.ht_focus_threads`.
+
+---
+
+## Tech Stack
+
+- **Next.js** (App Router, React 19, TypeScript)
+- **Supabase** (Postgres + Private Storage bucket for images/videos)
+- **PGlite** (Zero-config embedded Postgres for `DEMO_MODE=true`)
+- **HMAC-SHA256** signed outbound webhooks for Grok Bot integration
+
+## License
+
+MIT — see [`LICENSE`](./LICENSE).

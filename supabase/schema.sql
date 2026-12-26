@@ -1,0 +1,89 @@
+-- Hyper-Threads — Complete Idempotent Supabase Schema
+-- Run this once in your Supabase SQL Editor (Project -> SQL Editor -> New query).
+--
+-- Security model:
+--   Row-Level Security (RLS) is enabled on both tables with NO public anon/authenticated policies.
+--   All reads and writes go through your Next.js API routes using SUPABASE_SERVICE_ROLE_KEY,
+--   and your Grok Bot writes replies directly using the service role key.
+
+create extension if not exists pgcrypto;
+
+-- 1. Parallel Focus threads (one column per workstream)
+create table if not exists public.ht_focus_threads (
+  id uuid primary key default gen_random_uuid(),
+  number integer not null unique,
+  title text not null,
+  branch text not null default '',
+  status text not null default 'idle'
+    check (status in ('idle', 'working', 'ready', 'needs_decision', 'merged')),
+  preview_url text,
+  commit_sha text,
+  files_changed integer,
+  has_unread_pulse boolean not null default false,
+  archived boolean not null default false,
+  last_viewed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.ht_focus_threads
+  add column if not exists last_viewed_at timestamptz;
+
+create index if not exists ht_focus_threads_active_number_idx
+  on public.ht_focus_threads (archived, number);
+
+create index if not exists ht_focus_threads_last_viewed_idx
+  on public.ht_focus_threads (last_viewed_at desc nulls last);
+
+-- 2. Thread messages (supports markdown, image/video attachments, commit badges, and dedup)
+create table if not exists public.ht_messages (
+  id uuid primary key default gen_random_uuid(),
+  focus_id uuid not null references public.ht_focus_threads(id) on delete cascade,
+  sender text not null check (sender in ('user', 'bot')),
+  content text not null default '',
+  images_json jsonb not null default '[]'::jsonb,
+  commit_sha text,
+  preview_url text,
+  client_message_id text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.ht_messages
+  add column if not exists client_message_id text;
+
+create index if not exists ht_messages_focus_created_idx
+  on public.ht_messages (focus_id, created_at asc);
+
+create unique index if not exists ht_messages_client_message_id_uidx
+  on public.ht_messages (client_message_id)
+  where client_message_id is not null;
+
+-- 3. Lock down public API access (service_role only)
+alter table public.ht_focus_threads enable row level security;
+alter table public.ht_messages enable row level security;
+
+revoke all on public.ht_focus_threads from anon, authenticated;
+revoke all on public.ht_messages from anon, authenticated;
+
+-- 4. Private Storage bucket for screenshots and short videos (up to 50 MB)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'ht-attachments',
+  'ht-attachments',
+  false,
+  52428800,
+  array[
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'video/mp4',
+    'video/quicktime',
+    'video/webm'
+  ]
+)
+on conflict (id) do update
+set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;

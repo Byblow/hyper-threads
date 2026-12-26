@@ -1,0 +1,1458 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import {
+  classifyAttachmentFile,
+  isVideoAttachmentUrl,
+  MAX_VIDEO_BYTES,
+} from "@/lib/attachments";
+import { formatMessageTimestamp } from "@/lib/message-time";
+import {
+  formatReplyContent,
+  parseReplyContent,
+  replySenderLabel,
+  replySnippet,
+  type ReplyTarget,
+} from "@/lib/reply";
+import type {
+  ChatMessage,
+  FocusDetailResponse,
+  FocusListResponse,
+  FocusStatus,
+  FocusThread,
+} from "@/lib/types";
+
+const STATUS_LABEL: Record<FocusStatus, string> = {
+  idle: "Idle",
+  working: "Working",
+  ready: "Preview Ready",
+  needs_decision: "Needs Decision",
+  merged: "Merged",
+};
+
+function pulseClass(thread: FocusThread): string {
+  if (!thread.hasUnreadPulse) return "";
+  if (thread.status === "needs_decision") return "pulse-decision";
+  if (thread.status === "ready" || thread.status === "merged") return "pulse-ready";
+  return "";
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  const text = await response.text();
+  const contentType = response.headers.get("content-type") ?? "";
+  let data: (T & { error?: string }) | null = null;
+  if (text && contentType.includes("application/json")) {
+    try {
+      data = JSON.parse(text) as T & { error?: string };
+    } catch {
+      data = null;
+    }
+  }
+  if (!response.ok) {
+    if (response.status === 413) {
+      throw new Error("Upload too large — keep each video under 50 MB, or use fewer/smaller images.");
+    }
+    throw new Error(
+      data?.error || text.trim().slice(0, 160) || `Request failed (HTTP ${response.status})`,
+    );
+  }
+  if (!data) throw new Error(text.trim().slice(0, 160) || "Request failed");
+  return data;
+}
+
+type PendingAttachment = {
+  previewUrl: string;
+  blob: Blob;
+  contentType: string;
+  ext: string;
+  kind: "image" | "video";
+  name: string;
+  progress: number | null;
+};
+
+const FILE_ACCEPT =
+  "image/*,video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v";
+
+const MAX_ATTACHMENTS = 10;
+const MAX_EDGE_PX = 2000;
+const MAX_BYTES = 1_500_000;
+
+function loadImage(file: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not read image"));
+    };
+    image.src = url;
+  });
+}
+
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("Could not compress image"))),
+      type,
+      quality,
+    );
+  });
+}
+
+async function optimizeImage(file: File): Promise<PendingAttachment> {
+  const image = await loadImage(file);
+  const scale = Math.min(1, MAX_EDGE_PX / Math.max(image.width, image.height));
+  const needsCompress = scale < 1 || file.size > MAX_BYTES;
+  if (!needsCompress) {
+    const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : file.type === "image/gif" ? "gif" : "jpg";
+    return {
+      previewUrl: URL.createObjectURL(file),
+      blob: file,
+      contentType: file.type || "image/jpeg",
+      ext,
+      kind: "image",
+      name: file.name || `image.${ext}`,
+      progress: null,
+    };
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not compress image");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const blob =
+    (await canvasBlob(canvas, "image/webp", 0.85).catch(() => null)) ??
+    (await canvasBlob(canvas, "image/jpeg", 0.85));
+  return {
+    previewUrl: URL.createObjectURL(blob),
+    blob,
+    contentType: blob.type || "image/jpeg",
+    ext: blob.type === "image/webp" ? "webp" : "jpg",
+    kind: "image",
+    name: file.name || "image.jpg",
+    progress: null,
+  };
+}
+
+function pendingVideo(file: File, contentType: string, ext: string): PendingAttachment {
+  return {
+    previewUrl: URL.createObjectURL(file),
+    blob: file,
+    contentType,
+    ext,
+    kind: "video",
+    name: file.name || `clip.${ext}`,
+    progress: null,
+  };
+}
+
+function putWithProgress(
+  url: string,
+  blob: Blob,
+  contentType: string,
+  onProgress: (value: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("content-type", contentType);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(100);
+        resolve();
+        return;
+      }
+      const text = xhr.responseText?.trim() ?? "";
+      if (xhr.status === 413) {
+        reject(new Error("Upload too large — keep each video under 50 MB, or use fewer/smaller images."));
+        return;
+      }
+      reject(new Error(text.slice(0, 160) || `Could not upload attachment (HTTP ${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error("Could not upload attachment"));
+    xhr.send(blob);
+  });
+}
+
+async function uploadAttachment(
+  focusId: string,
+  attachment: PendingAttachment,
+  onProgress: (value: number) => void,
+): Promise<string> {
+  const signed = await readJson<{
+    signedUrl: string;
+    token: string;
+    path: string;
+    url: string;
+  }>(
+    await fetch("/api/uploads/sign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        focusId,
+        contentType: attachment.contentType,
+        ext: attachment.ext,
+        size: attachment.blob.size,
+      }),
+    }),
+  );
+  await putWithProgress(signed.signedUrl, attachment.blob, attachment.contentType, onProgress);
+  return signed.url;
+}
+
+function safeHref(href?: string): string | undefined {
+  if (!href) return undefined;
+  if (/^https?:\/\//i.test(href)) return href;
+  return undefined;
+}
+
+const COMPOSER_MAX_HEIGHT_PX = 156;
+const DRAFTS_STORAGE_KEY = "ht_focus_drafts_v1";
+
+function readStoredDrafts(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const drafts: Record<string, string> = {};
+    for (const [focusId, value] of Object.entries(parsed)) {
+      if (typeof value === "string" && value) drafts[focusId] = value;
+    }
+    return drafts;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredDrafts(drafts: Record<string, string>) {
+  const compact: Record<string, string> = {};
+  for (const [focusId, value] of Object.entries(drafts)) {
+    if (value) compact[focusId] = value;
+  }
+  try {
+    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    // Keep the in-memory draft if storage is full or blocked.
+  }
+}
+
+function resizeComposer(node: HTMLTextAreaElement | null) {
+  if (!node) return;
+  node.style.height = "auto";
+  const next = Math.min(node.scrollHeight, COMPOSER_MAX_HEIGHT_PX);
+  node.style.height = `${next}px`;
+  node.style.overflowY = node.scrollHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
+}
+
+function lastMessageNode(container: HTMLElement): HTMLElement | null {
+  const nodes = container.querySelectorAll<HTMLElement>("[data-message-id]");
+  return nodes.length ? nodes[nodes.length - 1] : null;
+}
+
+function latestMessageOffset(container: HTMLElement, message: HTMLElement): number {
+  return message.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+}
+
+function latestMessageTopDelta(container: HTMLElement): number | null {
+  const message = lastMessageNode(container);
+  if (!message) return null;
+  return message.getBoundingClientRect().top - container.getBoundingClientRect().top;
+}
+
+function syncLatestSpacer(container: HTMLElement) {
+  const spacer = container.querySelector<HTMLElement>("[data-latest-spacer]");
+  const message = lastMessageNode(container);
+  if (!spacer) return;
+  const height = message ? Math.max(0, container.clientHeight - message.offsetHeight) : 0;
+  spacer.style.height = `${height}px`;
+}
+
+function scrollLatestToTop(container: HTMLElement | null) {
+  if (!container) return;
+  syncLatestSpacer(container);
+  const message = lastMessageNode(container);
+  if (!message) {
+    container.scrollTop = 0;
+    return;
+  }
+  container.scrollTop = Math.max(0, latestMessageOffset(container, message));
+}
+
+function mergeThreadMessages(
+  previous: ChatMessage[] | undefined,
+  incoming: ChatMessage[],
+): ChatMessage[] {
+  const pending = (previous ?? []).filter((message) => message.delivery === "sending");
+  if (!pending.length) return incoming;
+  const confirmed = new Set(
+    incoming.map((message) => message.clientMessageId).filter((value): value is string => Boolean(value)),
+  );
+  const leftover = pending.filter(
+    (message) => !message.clientMessageId || !confirmed.has(message.clientMessageId),
+  );
+  return leftover.length ? [...incoming, ...leftover] : incoming;
+}
+
+function pickActiveThread(threads: FocusThread[]): FocusThread | null {
+  const open = threads.filter((thread) => !thread.archived);
+  const viewed = open.filter((thread) => thread.lastViewedAt);
+  if (viewed.length) {
+    return viewed.reduce((latest, thread) =>
+      Date.parse(thread.lastViewedAt ?? "") > Date.parse(latest.lastViewedAt ?? "") ? thread : latest,
+    );
+  }
+  return open[0] ?? threads[0] ?? null;
+}
+
+function subscribeMessageClock(onStoreChange: () => void) {
+  const timer = window.setInterval(onStoreChange, 60_000);
+  return () => window.clearInterval(timer);
+}
+
+function messageClockSnapshot() {
+  return Math.floor(Date.now() / 60_000);
+}
+
+function messageClockServerSnapshot() {
+  return 0;
+}
+
+function inlineAttachmentSrc(src?: string): string | undefined {
+  return inlineImageSrc(src);
+}
+
+function inlineImageSrc(src?: string): string | undefined {
+  if (!src) return undefined;
+  const compact = src.replace(/\s+/g, "");
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(compact)) return compact;
+  if (compact.startsWith("blob:")) return compact;
+  if (compact.startsWith("/") && !compact.startsWith("//")) return compact;
+  if (typeof window !== "undefined") {
+    try {
+      const url = new URL(compact, window.location.origin);
+      if (url.origin === window.location.origin && (url.protocol === "http:" || url.protocol === "https:")) {
+        return url.pathname + url.search;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export function HyperThreadsApp() {
+  const [threads, setThreads] = useState<FocusThread[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messagesByFocus, setMessagesByFocus] = useState<Record<string, ChatMessage[]>>({});
+  const [webhookLinked, setWebhookLinked] = useState(true);
+  const [sampleData, setSampleData] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    typeof window === "undefined" ? {} : readStoredDrafts(),
+  );
+  const [pendingByFocus, setPendingByFocus] = useState<Record<string, PendingAttachment[]>>({});
+  const [sendingByFocus, setSendingByFocus] = useState<Record<string, boolean>>({});
+  const sendingRef = useRef<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [editing, setEditing] = useState<"title" | "branch" | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
+  const [scrollToBottomKey, setScrollToBottomKey] = useState(0);
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+
+  const activeThreads = useMemo(
+    () => threads.filter((thread) => !thread.archived),
+    [threads],
+  );
+  const archivedThreads = useMemo(
+    () => threads.filter((thread) => thread.archived),
+    [threads],
+  );
+  const active = activeThreads.find((thread) => thread.id === activeId) ?? activeThreads[0] ?? null;
+  const messages = active ? (messagesByFocus[active.id] ?? []) : [];
+  const draft = active ? (drafts[active.id] ?? "") : "";
+  const pendingImages = active ? (pendingByFocus[active.id] ?? []) : [];
+  const sending = active ? Boolean(sendingByFocus[active.id]) : false;
+  const mobileScrollKey = `${isMobile}:${active?.id ?? ""}:${activeThreads
+    .filter((thread) => pulseClass(thread))
+    .map((thread) => thread.id)
+    .join(",")}`;
+
+  const refreshThreads = useCallback(async () => {
+    const data = await readJson<FocusListResponse>(await fetch("/api/focus"));
+    setThreads(data.threads);
+    setWebhookLinked(data.webhookLinked);
+    setSampleData(data.sampleData);
+    return data.threads;
+  }, []);
+
+  const loadFocus = useCallback(async (id: string, mark = false) => {
+    if (mark) {
+      void fetch(`/api/focus/${id}/read`, { method: "POST" }).catch(() => undefined);
+    }
+    const data = await readJson<FocusDetailResponse>(await fetch(`/api/focus/${id}`));
+    setMessagesByFocus((current) => ({
+      ...current,
+      [id]: mergeThreadMessages(current[id], data.messages),
+    }));
+    setWebhookLinked(data.webhookLinked);
+    setSampleData(data.sampleData);
+    setThreads((current) =>
+      current.map((thread) => (thread.id === data.thread.id ? data.thread : thread)),
+    );
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const next = await refreshThreads();
+        if (cancelled) return;
+        const chosen = pickActiveThread(next);
+        if (chosen) {
+          setActiveId(chosen.id);
+          window.localStorage.setItem("ht-active-focus", chosen.id);
+          void fetch(`/api/focus/${chosen.id}/view`, { method: "POST" }).catch(() => undefined);
+          const prefetch = next
+            .filter((thread) => !thread.archived && thread.id !== chosen.id)
+            .map((thread) => loadFocus(thread.id).catch(() => undefined));
+          await loadFocus(chosen.id, chosen.hasUnreadPulse);
+          void Promise.all(prefetch);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load Focus columns");
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadFocus, refreshThreads]);
+
+  useEffect(() => {
+    if (!active?.id) return;
+    const timer = window.setInterval(() => {
+      void refreshThreads().catch(() => undefined);
+      void loadFocus(active.id).catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [active?.id, loadFocus, refreshThreads]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 820px)");
+    const sync = () => setIsMobile(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const pulsing = activeThreads.find((thread) => {
+      if (!pulseClass(thread)) return false;
+      const node = document.getElementById(`mobile-focus-${thread.id}`);
+      if (!node) return true;
+      const rect = node.getBoundingClientRect();
+      return rect.left < 8 || rect.right > window.innerWidth - 8;
+    });
+    const target = pulsing
+      ? document.getElementById(`mobile-focus-${pulsing.id}`)
+      : active
+        ? document.getElementById(`mobile-focus-${active.id}`)
+        : null;
+    target?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+    // Scroll only when the mobile pulse/active key changes, not on every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mobileScrollKey]);
+
+  useEffect(() => {
+    if (isMobile || !active?.id) return;
+    document.getElementById(`desktop-focus-${active.id}`)?.scrollIntoView({
+      inline: "nearest",
+      block: "nearest",
+    });
+  }, [active?.id, isMobile]);
+
+  function openFocus(thread: FocusThread) {
+    setActiveId(thread.id);
+    window.localStorage.setItem("ht-active-focus", thread.id);
+    setError(null);
+    setReplyTarget(null);
+    void fetch(`/api/focus/${thread.id}/view`, { method: "POST" }).catch(() => undefined);
+    void loadFocus(thread.id, true).catch(() => undefined);
+    void refreshThreads().catch(() => undefined);
+  }
+
+  async function addFocus() {
+    try {
+      const data = await readJson<{ thread: FocusThread }>(
+        await fetch("/api/focus", { method: "POST" }),
+      );
+      await refreshThreads();
+      openFocus(data.thread);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add a Focus column");
+    }
+  }
+
+  async function patchActive(patch: Record<string, unknown>) {
+    if (!active) return;
+    const neighbor =
+      patch.archived === true
+        ? activeThreads[activeThreads.findIndex((thread) => thread.id === active.id) + 1] ??
+          activeThreads[activeThreads.findIndex((thread) => thread.id === active.id) - 1]
+        : null;
+    const data = await readJson<{ thread: FocusThread }>(
+      await fetch(`/api/focus/${active.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patch),
+      }),
+    );
+    setThreads((current) =>
+      current.map((thread) => (thread.id === data.thread.id ? data.thread : thread)),
+    );
+    if (neighbor) openFocus(neighbor);
+  }
+
+  function updateDraft(value: string) {
+    if (!active) return;
+    const focusId = active.id;
+    setDrafts((current) => {
+      const next = { ...current };
+      if (value) next[focusId] = value;
+      else delete next[focusId];
+      writeStoredDrafts(next);
+      return next;
+    });
+  }
+
+  function updatePending(focusId: string, updater: (current: PendingAttachment[]) => PendingAttachment[]) {
+    setPendingByFocus((current) => ({
+      ...current,
+      [focusId]: updater(current[focusId] ?? []),
+    }));
+  }
+
+  async function sendMessage() {
+    if (!active) return;
+    const focusId = active.id;
+    if (sendingRef.current[focusId]) return;
+    const content = draft.trim();
+    const attachments = pendingByFocus[focusId] ?? [];
+    if (!content && attachments.length === 0) return;
+
+    sendingRef.current[focusId] = true;
+    setSendingByFocus((current) => ({ ...current, [focusId]: true }));
+    setError(null);
+
+    const clientMessageId = crypto.randomUUID();
+    const replySnapshot = replyTarget;
+    const draftSnapshot = drafts[focusId] ?? "";
+    const replyMessage = replySnapshot
+      ? (messagesByFocus[focusId] ?? []).find((message) => message.id === replySnapshot.id)
+      : null;
+    const optimisticContent = replyMessage
+      ? formatReplyContent(replyMessage, content)
+      : content;
+    const optimistic: ChatMessage = {
+      id: `optimistic-${clientMessageId}`,
+      focusId,
+      sender: "user",
+      content: optimisticContent,
+      images: attachments.map((attachment) => attachment.previewUrl),
+      commitSha: null,
+      previewUrl: null,
+      createdAt: new Date().toISOString(),
+      clientMessageId,
+      delivery: "sending",
+    };
+
+    setMessagesByFocus((current) => ({
+      ...current,
+      [focusId]: [...(current[focusId] ?? []), optimistic],
+    }));
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[focusId];
+      writeStoredDrafts(next);
+      return next;
+    });
+    setPendingByFocus((current) => {
+      const next = { ...current };
+      delete next[focusId];
+      return next;
+    });
+    setReplyTarget(null);
+    setScrollToBottomKey((current) => current + 1);
+
+    try {
+      const images = [];
+      for (const attachment of attachments) {
+        images.push(await uploadAttachment(focusId, attachment, () => undefined));
+      }
+      const data = await readJson<{
+        message: ChatMessage;
+        thread?: FocusThread;
+        webhook?: { ok: boolean; queued?: boolean; status?: number; error?: string };
+      }>(
+        await fetch(`/api/focus/${focusId}/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            content,
+            images,
+            replyToId: replySnapshot?.id,
+            clientMessageId,
+          }),
+        }),
+      );
+      setMessagesByFocus((current) => {
+        const withoutOptimistic = (current[focusId] ?? []).filter(
+          (message) => message.clientMessageId !== clientMessageId,
+        );
+        const already = withoutOptimistic.some((message) => message.id === data.message.id);
+        return {
+          ...current,
+          [focusId]: already
+            ? withoutOptimistic
+            : [...withoutOptimistic, { ...data.message, delivery: "sent" }],
+        };
+      });
+      if (data.thread) {
+        setThreads((current) =>
+          current.map((thread) => (thread.id === data.thread?.id ? data.thread : thread)),
+        );
+      }
+      attachments.forEach((attachment) => URL.revokeObjectURL(attachment.previewUrl));
+      void fetch(`/api/focus/${focusId}/view`, { method: "POST" }).catch(() => undefined);
+      void loadFocus(focusId).catch(() => undefined);
+      void refreshThreads().catch(() => undefined);
+      if (data.webhook && !data.webhook.ok) {
+        const detail = data.webhook.error?.trim();
+        setError(
+          data.webhook.status
+            ? `Webhook failed (HTTP ${data.webhook.status})${detail ? `: ${detail}` : ""}`
+            : `Webhook failed${detail ? `: ${detail}` : ""}`,
+        );
+      }
+    } catch (err) {
+      setMessagesByFocus((current) => ({
+        ...current,
+        [focusId]: (current[focusId] ?? []).filter(
+          (message) => message.clientMessageId !== clientMessageId,
+        ),
+      }));
+      setDrafts((current) => {
+        const next = { ...current };
+        if (draftSnapshot) next[focusId] = draftSnapshot;
+        else delete next[focusId];
+        writeStoredDrafts(next);
+        return next;
+      });
+      setPendingByFocus((current) => ({
+        ...current,
+        [focusId]: attachments,
+      }));
+      setReplyTarget(replySnapshot);
+      setError(err instanceof Error ? err.message : "Could not send");
+    } finally {
+      sendingRef.current[focusId] = false;
+      setSendingByFocus((current) => ({ ...current, [focusId]: false }));
+    }
+  }
+
+  async function attachFiles(files: FileList | File[]) {
+    if (!active) return;
+    const focusId = active.id;
+    const accepted: PendingAttachment[] = [];
+    let oversized = false;
+    try {
+      for (const file of [...files].slice(0, MAX_ATTACHMENTS)) {
+        const classified = classifyAttachmentFile(file);
+        if (!classified) continue;
+        if (classified.kind === "video") {
+          if (file.size > MAX_VIDEO_BYTES) {
+            oversized = true;
+            continue;
+          }
+          accepted.push(pendingVideo(file, classified.contentType, classified.ext));
+          continue;
+        }
+        accepted.push(await optimizeImage(file));
+      }
+      if (accepted.length) {
+        updatePending(focusId, (current) => [...current, ...accepted].slice(0, MAX_ATTACHMENTS));
+      }
+      if (oversized) {
+        setError("Video is too large — keep each clip under 50 MB.");
+        return;
+      }
+      if (!accepted.length) {
+        if (![...files].length) return;
+        setError("Attach a PNG, JPEG, WebP, GIF, MP4, MOV, WebM, or M4V file");
+        return;
+      }
+      setError(null);
+    } catch (err) {
+      accepted.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      setError(err instanceof Error ? err.message : "Could not attach file");
+    }
+  }
+
+  if (booting) return <div className="boot-state">Opening Hyper-Threads…</div>;
+  if (!active) {
+    return (
+      <div className="empty-state">
+        <div>
+          <p>No open Focus columns.</p>
+          <button className="preview-link" onClick={() => void addFocus()}>
+            Add a Focus column
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      {isMobile ? (
+        <>
+          <div className="mobile-tabs" id="mobile-focus-tabs">
+            {activeThreads.map((thread) => (
+              <button
+                key={thread.id}
+                id={`mobile-focus-${thread.id}`}
+                className={`mobile-pill ${thread.id === active.id ? "active" : ""} ${pulseClass(thread)}`}
+                onClick={() => openFocus(thread)}
+                title={thread.title}
+                aria-label={`Focus ${thread.number}: ${thread.title}`}
+              >
+                {thread.number}
+              </button>
+            ))}
+            <button className="mobile-pill" onClick={() => void addFocus()}>
+              +
+            </button>
+          </div>
+          <div className="mobile-chat">
+            <ChatPane
+              key={active.id}
+              thread={active}
+              messages={messages}
+              webhookLinked={webhookLinked}
+              sampleData={sampleData}
+              draft={draft}
+              pendingImages={pendingImages}
+              sending={sending}
+              error={error}
+              editing={editing}
+              onDraft={updateDraft}
+              onEdit={setEditing}
+              onPatch={patchActive}
+              onArchiveOpen={() => setArchivedOpen(true)}
+              onSend={() => void sendMessage()}
+              onFiles={(files) => void attachFiles(files)}
+              onRemoveImage={(index) =>
+                updatePending(active.id, (current) => {
+                  const removed = current[index];
+                  if (removed) URL.revokeObjectURL(removed.previewUrl);
+                  return current.filter((_, i) => i !== index);
+                })
+              }
+              onLightbox={setLightbox}
+              scrollToBottomKey={scrollToBottomKey}
+              replyTarget={replyTarget}
+              onReply={(message) =>
+                setReplyTarget({
+                  id: message.id,
+                  sender: message.sender,
+                  snippet: replySnippet(message),
+                })
+              }
+              onCancelReply={() => setReplyTarget(null)}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="accordion">
+          {activeThreads.map((thread) =>
+            thread.id === active.id ? (
+              <section key={thread.id} id={`desktop-focus-${thread.id}`} className="pane expanded">
+                <ChatPane
+                  key={thread.id}
+                  thread={thread}
+                  messages={messages}
+                  webhookLinked={webhookLinked}
+                  sampleData={sampleData}
+                  draft={draft}
+                  pendingImages={pendingImages}
+                  sending={sending}
+                  error={error}
+                  editing={editing}
+                  onDraft={updateDraft}
+                  onEdit={setEditing}
+                  onPatch={patchActive}
+                  onArchiveOpen={() => setArchivedOpen(true)}
+                  onSend={() => void sendMessage()}
+                  onFiles={(files) => void attachFiles(files)}
+                  onRemoveImage={(index) =>
+                    updatePending(active.id, (current) => {
+                      const removed = current[index];
+                      if (removed) URL.revokeObjectURL(removed.previewUrl);
+                      return current.filter((_, i) => i !== index);
+                    })
+                  }
+                  onLightbox={setLightbox}
+                  scrollToBottomKey={scrollToBottomKey}
+                  replyTarget={replyTarget}
+                  onReply={(message) =>
+                    setReplyTarget({
+                      id: message.id,
+                      sender: message.sender,
+                      snippet: replySnippet(message),
+                    })
+                  }
+                  onCancelReply={() => setReplyTarget(null)}
+                />
+              </section>
+            ) : (
+              <section key={thread.id} className={`pane collapsed ${pulseClass(thread)}`}>
+                <button
+                  className="strip-button"
+                  onClick={() => openFocus(thread)}
+                  aria-label={`Open Focus ${thread.number}: ${thread.title}`}
+                >
+                  <span className="strip-number">{thread.number}</span>
+                  <span className="strip-title">{thread.title}</span>
+                  <span className={`status-dot ${thread.status}`} />
+                </button>
+              </section>
+            ),
+          )}
+          <section className="pane add-strip">
+            <button className="add-button" onClick={() => void addFocus()} aria-label="Add Focus column">
+              <span className="strip-number">+</span>
+            </button>
+          </section>
+        </div>
+      )}
+
+      {archivedOpen ? (
+        <div className="drawer-backdrop" onClick={() => setArchivedOpen(false)}>
+          <aside className="drawer" onClick={(event) => event.stopPropagation()}>
+            <h2>Archived slices</h2>
+            {archivedThreads.length === 0 ? <p>No archived Focus columns yet.</p> : null}
+            {archivedThreads.map((thread) => (
+              <div key={thread.id} className="archived-item">
+                <div>
+                  <strong>
+                    {thread.number}. {thread.title}
+                  </strong>
+                  <div>{thread.branch}</div>
+                </div>
+                <button
+                  className="archive-btn"
+                  onClick={() =>
+                    void fetch(`/api/focus/${thread.id}`, {
+                      method: "PATCH",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ archived: false }),
+                    }).then(async () => {
+                      await refreshThreads();
+                      setArchivedOpen(false);
+                      openFocus(thread);
+                    })
+                  }
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+          </aside>
+        </div>
+      ) : null}
+
+      {lightbox && inlineImageSrc(lightbox) ? (
+        <button className="lightbox" onClick={() => setLightbox(null)} aria-label="Close image">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={inlineImageSrc(lightbox)} alt="Full size attachment" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ChatPane(props: {
+  thread: FocusThread;
+  messages: ChatMessage[];
+  webhookLinked: boolean;
+  sampleData: boolean;
+  draft: string;
+  pendingImages: PendingAttachment[];
+  sending: boolean;
+  error: string | null;
+  editing: "title" | "branch" | null;
+  onDraft: (value: string) => void;
+  onEdit: (value: "title" | "branch" | null) => void;
+  onPatch: (patch: Record<string, unknown>) => Promise<void>;
+  onArchiveOpen: () => void;
+  onSend: () => void;
+  onFiles: (files: FileList | File[]) => void;
+  onRemoveImage: (index: number) => void;
+  onLightbox: (src: string) => void;
+  scrollToBottomKey: number;
+  replyTarget: ReplyTarget | null;
+  onReply: (message: ChatMessage) => void;
+  onCancelReply: () => void;
+}) {
+  const { thread } = props;
+  const listRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const userScrolledRef = useRef(false);
+  const hasScrolledForVisitRef = useRef(false);
+  const programmaticScrollRef = useRef(false);
+  const pendingAutoScrollRef = useRef<number[]>([]);
+  const visitFocusIdRef = useRef(thread.id);
+  const lastMessageIdByFocus = useRef<Record<string, string | null>>({});
+  const lastScrollKey = useRef(props.scrollToBottomKey);
+  const [showJump, setShowJump] = useState(false);
+  const clockMinute = useSyncExternalStore(
+    subscribeMessageClock,
+    messageClockSnapshot,
+    messageClockServerSnapshot,
+  );
+  const nowMs = clockMinute > 0 ? clockMinute * 60_000 : 0;
+
+  const cancelPendingAutoScroll = useCallback(() => {
+    for (const id of pendingAutoScrollRef.current) {
+      window.clearTimeout(id);
+      window.cancelAnimationFrame(id);
+    }
+    pendingAutoScrollRef.current = [];
+  }, []);
+
+  const markUserScrolled = useCallback(() => {
+    userScrolledRef.current = true;
+    cancelPendingAutoScroll();
+  }, [cancelPendingAutoScroll]);
+
+  const scrollLatestForVisit = useCallback((force = false) => {
+    if (!force && userScrolledRef.current) return;
+    const node = listRef.current;
+    if (!node) return;
+    programmaticScrollRef.current = true;
+    scrollLatestToTop(node);
+    hasScrolledForVisitRef.current = true;
+    setShowJump(false);
+    window.requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+    });
+  }, []);
+
+  const scheduleVisitScroll = useCallback(() => {
+    if (userScrolledRef.current) return;
+    cancelPendingAutoScroll();
+    scrollLatestForVisit();
+    const frame = window.requestAnimationFrame(() => {
+      if (!userScrolledRef.current) scrollLatestForVisit();
+    });
+    const timer = window.setTimeout(() => {
+      if (!userScrolledRef.current) scrollLatestForVisit();
+    }, 80);
+    pendingAutoScrollRef.current.push(frame, timer);
+  }, [cancelPendingAutoScroll, scrollLatestForVisit]);
+
+  const jumpToLatest = useCallback(() => {
+    userScrolledRef.current = false;
+    cancelPendingAutoScroll();
+    scrollLatestForVisit(true);
+  }, [cancelPendingAutoScroll, scrollLatestForVisit]);
+
+  useEffect(() => {
+    visitFocusIdRef.current = thread.id;
+    userScrolledRef.current = false;
+    hasScrolledForVisitRef.current = false;
+    cancelPendingAutoScroll();
+    queueMicrotask(() => setShowJump(false));
+    return () => cancelPendingAutoScroll();
+  }, [cancelPendingAutoScroll, thread.id]);
+
+  useEffect(() => {
+    const lastId = props.messages.at(-1)?.id ?? null;
+    const sendRequested = lastScrollKey.current !== props.scrollToBottomKey;
+    const seenFocus = Object.prototype.hasOwnProperty.call(lastMessageIdByFocus.current, thread.id);
+    const previousLastId = lastMessageIdByFocus.current[thread.id] ?? null;
+    const newMessage = seenFocus && previousLastId !== lastId && lastId !== null;
+    const visitChanged = visitFocusIdRef.current !== thread.id;
+
+    if (visitChanged) {
+      visitFocusIdRef.current = thread.id;
+      userScrolledRef.current = false;
+      hasScrolledForVisitRef.current = false;
+    }
+
+    if (sendRequested) {
+      userScrolledRef.current = false;
+      hasScrolledForVisitRef.current = false;
+      scheduleVisitScroll();
+    } else if (!hasScrolledForVisitRef.current && props.messages.length > 0) {
+      scheduleVisitScroll();
+    } else if (newMessage && !userScrolledRef.current) {
+      scheduleVisitScroll();
+    } else if (newMessage) {
+      setShowJump(true);
+    }
+
+    lastMessageIdByFocus.current[thread.id] = lastId;
+    lastScrollKey.current = props.scrollToBottomKey;
+  }, [props.messages, props.scrollToBottomKey, scheduleVisitScroll, thread.id]);
+
+  useEffect(() => {
+    const node = listRef.current;
+    if (!node) return;
+    const onUserScrollIntent = () => markUserScrolled();
+    const onPointerDown = (event: PointerEvent) => {
+      const rect = node.getBoundingClientRect();
+      if (event.clientX >= rect.left + node.clientWidth - 2) markUserScrolled();
+    };
+    const onScroll = () => {
+      if (programmaticScrollRef.current) return;
+      const top = latestMessageTopDelta(node);
+      if (top == null) return;
+      if (Math.abs(top) > 2) markUserScrolled();
+    };
+    node.addEventListener("wheel", onUserScrollIntent, { passive: true });
+    node.addEventListener("touchmove", onUserScrollIntent, { passive: true });
+    node.addEventListener("pointerdown", onPointerDown);
+    node.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      node.removeEventListener("wheel", onUserScrollIntent);
+      node.removeEventListener("touchmove", onUserScrollIntent);
+      node.removeEventListener("pointerdown", onPointerDown);
+      node.removeEventListener("scroll", onScroll);
+    };
+  }, [markUserScrolled, thread.id]);
+
+  useEffect(() => {
+    const node = listRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      syncLatestSpacer(node);
+      if (!userScrolledRef.current && hasScrolledForVisitRef.current) {
+        scrollLatestForVisit();
+      }
+    });
+    observer.observe(node);
+    for (const child of node.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [props.messages, scrollLatestForVisit, thread.id]);
+
+  useEffect(() => {
+    if (!props.replyTarget) return;
+    composerRef.current?.focus();
+  }, [props.replyTarget]);
+
+  useEffect(() => {
+    const node = composerRef.current;
+    resizeComposer(node);
+    const frame = window.requestAnimationFrame(() => resizeComposer(node));
+    if (!node || typeof ResizeObserver === "undefined") {
+      return () => window.cancelAnimationFrame(frame);
+    }
+    const observer = new ResizeObserver(() => resizeComposer(node));
+    observer.observe(node.parentElement ?? node);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [props.draft, thread.id]);
+
+  function jumpToMessage(id: string) {
+    const node = listRef.current?.querySelector(`[data-message-id="${id}"]`);
+    node?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  return (
+    <div
+      className="chat-pane"
+      onDragOver={(event) => {
+        if ([...event.dataTransfer.types].includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        props.onFiles(event.dataTransfer.files);
+      }}
+    >
+      <header className="chat-header">
+        <span className="focus-kicker">Focus {thread.number}</span>
+        {props.editing === "title" ? (
+          <input
+            className="title-input inline-edit"
+            defaultValue={thread.title}
+            autoFocus
+            onBlur={(event) => {
+              props.onEdit(null);
+              void props.onPatch({ title: event.target.value });
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+            }}
+          />
+        ) : (
+          <button className="title-input" onClick={() => props.onEdit("title")}>
+            {thread.title}
+          </button>
+        )}
+        {props.editing === "branch" ? (
+          <input
+            className="branch-chip inline-edit"
+            defaultValue={thread.branch}
+            autoFocus
+            onBlur={(event) => {
+              props.onEdit(null);
+              void props.onPatch({ branch: event.target.value });
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+            }}
+          />
+        ) : (
+          <button className="branch-chip" onClick={() => props.onEdit("branch")}>
+            {thread.branch}
+          </button>
+        )}
+        {thread.previewUrl ? (
+          <a className="preview-link" href={thread.previewUrl} target="_blank" rel="noopener noreferrer">
+            Live Preview
+          </a>
+        ) : null}
+        <span className={`status-badge ${thread.status}`}>
+          {thread.status === "working" && !props.webhookLinked ? "Saved" : STATUS_LABEL[thread.status]}
+        </span>
+        {thread.commitSha ? <span className="meta-chip">{thread.commitSha.slice(0, 7)}</span> : null}
+        {thread.filesChanged != null ? (
+          <span className="meta-chip">{thread.filesChanged} files</span>
+        ) : null}
+        <button
+          className="archive-btn"
+          onClick={() => void props.onPatch({ archived: !thread.archived })}
+        >
+          {thread.archived ? "Restore" : "Archive"}
+        </button>
+        <button className="archived-btn" onClick={props.onArchiveOpen}>
+          Archived
+        </button>
+        {props.sampleData ? (
+          <div className="webhook-note">
+            Sample data — add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Secrets
+          </div>
+        ) : null}
+        {!props.webhookLinked ? (
+          <div className="webhook-note">
+            Webhook not linked yet — add BOT_WEBHOOK_URL and BOT_WEBHOOK_SIGNING_SECRET in Secrets
+          </div>
+        ) : null}
+        {props.error ? <div className="webhook-note">{props.error}</div> : null}
+      </header>
+
+      <div className="message-list-wrap">
+        <div className="message-list" ref={listRef}>
+        {props.messages.map((message) => {
+          const reply = parseReplyContent(message.content);
+          const body = reply ? reply.body : message.content;
+          const replyButton = (
+            <button
+              type="button"
+              className="reply-btn"
+              title="Reply"
+              aria-label={`Reply to ${message.sender === "bot" ? "Grok Bot" : "your message"}`}
+              onClick={() => props.onReply(message)}
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <path
+                  d="M9 7H5v4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M5 11c0 5 4 8 10 8h4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          );
+          const stamp = formatMessageTimestamp(message.createdAt, nowMs);
+          return (
+          <div
+            key={message.id}
+            className={`message-stack ${message.sender}`}
+            data-message-id={message.id}
+          >
+          <div className={`message-row ${message.sender}`}>
+          {message.sender === "user" ? replyButton : null}
+          <div className="message-body">
+          {message.delivery === "sending" ? (
+            <span className="message-sending">Sending…</span>
+          ) : stamp ? (
+            <time className="message-time" dateTime={stamp.dateTime} title={stamp.title}>
+              {stamp.label}
+            </time>
+          ) : null}
+          <article className={`bubble ${message.sender}`}>
+            <span className="bubble-label">
+              {message.sender === "bot" ? "Grok Bot" : "Me"}
+            </span>
+            {reply ? (
+              <button
+                type="button"
+                className="reply-quote"
+                onClick={() => {
+                  if (reply.replyToId) jumpToMessage(reply.replyToId);
+                }}
+              >
+                <strong>Replying to {reply.senderLabel}</strong>
+                <span>{reply.snippet}</span>
+              </button>
+            ) : null}
+            {body ? (
+              <div className="markdown">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    a: ({ href, children }) => {
+                      const safe = safeHref(href);
+                      if (!safe) return <span>{children}</span>;
+                      return (
+                        <a href={safe} target="_blank" rel="noopener noreferrer">
+                          {children}
+                        </a>
+                      );
+                    },
+                    img: ({ src, alt }) => {
+                      const inline = typeof src === "string" ? inlineImageSrc(src) : undefined;
+                      if (inline) {
+                        return (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={inline} alt={alt || ""} onClick={() => props.onLightbox(inline)} />
+                        );
+                      }
+                      const href = typeof src === "string" ? safeHref(src) : undefined;
+                      if (!href) return <span>{alt || "image"}</span>;
+                      return (
+                        <a href={href} target="_blank" rel="noopener noreferrer">
+                          {alt || href}
+                        </a>
+                      );
+                    },
+                  }}
+                >
+                  {body}
+                </ReactMarkdown>
+              </div>
+            ) : null}
+            {message.images.length ? (
+              <div className="thumbs">
+                {message.images.map((src) => {
+                  const inline = inlineAttachmentSrc(src);
+                  if (inline && isVideoAttachmentUrl(src)) {
+                    return (
+                      <div key={src} className="video-attachment">
+                        <video controls playsInline preload="metadata" src={inline} />
+                        <a href={inline} target="_blank" rel="noopener noreferrer">
+                          Open video
+                        </a>
+                      </div>
+                    );
+                  }
+                  if (inline) {
+                    return (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={src}
+                        src={inline}
+                        alt=""
+                        onClick={() => props.onLightbox(inline)}
+                      />
+                    );
+                  }
+                  const href = safeHref(src);
+                  if (!href) return null;
+                  return (
+                    <a key={src} href={href} target="_blank" rel="noopener noreferrer">
+                      {isVideoAttachmentUrl(src) ? "Video link" : "Image link"}
+                    </a>
+                  );
+                })}
+              </div>
+            ) : null}
+            {message.commitSha || message.previewUrl ? (
+              <div className="meta-card">
+                {message.commitSha ? <span>Commit {message.commitSha.slice(0, 7)}</span> : null}
+                {message.previewUrl ? (
+                  <a href={message.previewUrl} target="_blank" rel="noopener noreferrer">
+                    Live preview
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+          </article>
+          </div>
+          {message.sender === "bot" ? replyButton : null}
+          </div>
+          </div>
+          );
+        })}
+        {thread.status === "working" ? (
+          <div className="working-pill">
+            {props.webhookLinked || props.sampleData
+              ? "Grok Bot is working…"
+              : "Note saved. Link HT_WEBHOOK_URL and HT_WEBHOOK_SIGNING_SECRET so Grok Bot can reply."}
+          </div>
+        ) : null}
+        <div data-latest-spacer="" aria-hidden="true" />
+        </div>
+        {showJump ? (
+          <button type="button" className="new-message-pill" onClick={jumpToLatest}>
+            New message ↓
+          </button>
+        ) : null}
+      </div>
+
+      {props.pendingImages.length ? (
+        <div className="pending-images">
+          {props.pendingImages.map((attachment, index) => {
+            const inline = inlineAttachmentSrc(attachment.previewUrl);
+            if (!inline) return null;
+            return (
+              <button
+                key={attachment.previewUrl}
+                className={`pending-chip ${attachment.kind}`}
+                onClick={() => props.onRemoveImage(index)}
+                disabled={props.sending}
+              >
+                {attachment.kind === "video" ? (
+                  <video src={inline} muted playsInline preload="metadata" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={inline} alt="Pending attachment" />
+                )}
+                {attachment.kind === "video" ? <span>{attachment.name}</span> : null}
+                {attachment.progress !== null ? (
+                  <span className="upload-progress" aria-label={`Uploading ${attachment.progress}%`}>
+                    <span className="upload-spinner" />
+                    {attachment.progress}%
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div className="composer-wrap">
+        {props.replyTarget ? (
+          <div className="reply-bar">
+            <div>
+              <strong>Replying to {replySenderLabel(props.replyTarget.sender)}</strong>
+              <span>{props.replyTarget.snippet}</span>
+            </div>
+            <button
+              type="button"
+              className="reply-cancel"
+              onClick={props.onCancelReply}
+              aria-label="Cancel reply"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+          }}
+        >
+          <textarea
+            ref={composerRef}
+            rows={1}
+            placeholder="chat"
+            enterKeyHint="enter"
+            value={props.draft}
+            onChange={(event) => {
+              props.onDraft(event.target.value);
+              resizeComposer(event.target);
+            }}
+            onPaste={(event) => {
+              const files = [...event.clipboardData.files];
+              if (files.some((file) => classifyAttachmentFile(file))) {
+                event.preventDefault();
+                props.onFiles(files);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && props.replyTarget) {
+                event.preventDefault();
+                props.onCancelReply();
+              }
+            }}
+          />
+          <input
+            ref={fileRef}
+            type="file"
+            accept={FILE_ACCEPT}
+            hidden
+            multiple
+            onChange={(event) => {
+              if (event.target.files) props.onFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => fileRef.current?.click()}
+            aria-label="Attach image or video"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="send-btn"
+            disabled={props.sending}
+            aria-label={props.sending ? "Sending" : "Send"}
+            onPointerDown={(event) => {
+              event.preventDefault();
+            }}
+            onClick={() => props.onSend()}
+          >
+            ↑
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
