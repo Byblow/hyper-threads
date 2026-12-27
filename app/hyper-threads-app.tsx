@@ -35,8 +35,7 @@ const STATUS_LABEL: Record<FocusStatus, string> = {
 function pulseClass(thread: FocusThread): string {
   if (!thread.hasUnreadPulse) return "";
   if (thread.status === "needs_decision") return "pulse-decision";
-  if (thread.status === "ready" || thread.status === "merged") return "pulse-ready";
-  return "";
+  return "pulse-ready";
 }
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -314,7 +313,8 @@ function pickActiveThread(threads: FocusThread[]): FocusThread | null {
       Date.parse(thread.lastViewedAt ?? "") > Date.parse(latest.lastViewedAt ?? "") ? thread : latest,
     );
   }
-  return open[0] ?? threads[0] ?? null;
+  const quiet = open.filter((thread) => !thread.hasUnreadPulse);
+  return quiet[0] ?? open[0] ?? threads[0] ?? null;
 }
 
 function subscribeMessageClock(onStoreChange: () => void) {
@@ -496,6 +496,25 @@ export function HyperThreadsApp() {
     void fetch(`/api/focus/${thread.id}/view`, { method: "POST" }).catch(() => undefined);
     void loadFocus(thread.id, true).catch(() => undefined);
     void refreshThreads().catch(() => undefined);
+  }
+
+  async function markActiveUnread() {
+    if (!active) return;
+    const focusId = active.id;
+    const index = activeThreads.findIndex((thread) => thread.id === focusId);
+    const neighbor = activeThreads[index + 1] ?? activeThreads[index - 1] ?? null;
+    try {
+      const data = await readJson<{ thread: FocusThread }>(
+        await fetch(`/api/focus/${focusId}/unread`, { method: "POST" }),
+      );
+      setThreads((current) =>
+        current.map((thread) => (thread.id === data.thread.id ? data.thread : thread)),
+      );
+      setError(null);
+      if (neighbor) openFocus(neighbor);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not mark this Focus column unread");
+    }
   }
 
   async function addFocus() {
@@ -772,6 +791,7 @@ export function HyperThreadsApp() {
               onEdit={setEditing}
               onPatch={patchActive}
               onArchiveOpen={() => setArchivedOpen(true)}
+              onMarkUnread={() => void markActiveUnread()}
               onSend={() => void sendMessage()}
               onQuickReply={(value) => void sendMessage(value)}
               onFiles={(files) => void attachFiles(files)}
@@ -816,6 +836,7 @@ export function HyperThreadsApp() {
                   onEdit={setEditing}
                   onPatch={patchActive}
                   onArchiveOpen={() => setArchivedOpen(true)}
+                  onMarkUnread={() => void markActiveUnread()}
                   onSend={() => void sendMessage()}
                   onQuickReply={(value) => void sendMessage(value)}
                   onFiles={(files) => void attachFiles(files)}
@@ -920,6 +941,7 @@ function ChatPane(props: {
   onEdit: (value: "title" | "branch" | null) => void;
   onPatch: (patch: Record<string, unknown>) => Promise<void>;
   onArchiveOpen: () => void;
+  onMarkUnread: () => void;
   onSend: () => void;
   onQuickReply: (value: string) => void;
   onFiles: (files: FileList | File[]) => void;
@@ -1165,6 +1187,13 @@ function ChatPane(props: {
           onClick={() => void props.onPatch({ archived: !thread.archived })}
         >
           {thread.archived ? "Restore" : "Archive"}
+        </button>
+        <button
+          type="button"
+          className="unread-btn"
+          onClick={props.onMarkUnread}
+        >
+          Mark unread
         </button>
         <button className="archived-btn" onClick={props.onArchiveOpen}>
           Archived

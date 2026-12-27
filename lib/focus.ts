@@ -384,6 +384,33 @@ export async function markRead(stage: DataStage, id: string): Promise<FocusThrea
   return updateThread(stage, id, { hasUnreadPulse: false });
 }
 
+export async function markUnread(stage: DataStage, id: string): Promise<FocusThread | null> {
+  if (!storeWritable(stage)) throw new Error("Focus store is read-only");
+  if (liveStore(stage)) {
+    const rows = await supabaseRest<ThreadRow[]>(
+      `ht_focus_threads?id=eq.${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          has_unread_pulse: true,
+          last_viewed_at: null,
+          updated_at: new Date().toISOString(),
+        }),
+      },
+    );
+    return rows[0] ? mapThread(rows[0]) : getThread(stage, id);
+  }
+  await localSql(
+    `update ht_focus_threads
+        set has_unread_pulse = true,
+            last_viewed_at = null,
+            updated_at = now()
+      where id = $1`,
+    [id],
+  );
+  return getThread(stage, id);
+}
+
 export async function markViewed(stage: DataStage, id: string): Promise<FocusThread | null> {
   if (!storeWritable(stage)) throw new Error("Focus store is read-only");
   const viewedAt = new Date().toISOString();
