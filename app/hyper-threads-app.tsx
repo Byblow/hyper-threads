@@ -499,6 +499,15 @@ export function HyperThreadsApp() {
     });
   }, [active?.id, isMobile]);
 
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox]);
+
   function openFocus(thread: FocusThread) {
     setActiveId(thread.id);
     window.localStorage.setItem("ht-active-focus", thread.id);
@@ -949,10 +958,28 @@ export function HyperThreadsApp() {
       ) : null}
 
       {lightbox && inlineImageSrc(lightbox) ? (
-        <button className="lightbox" onClick={() => setLightbox(null)} aria-label="Close image">
+        <div
+          className="lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Image preview"
+          onClick={() => setLightbox(null)}
+        >
+          <button
+            type="button"
+            className="lightbox-close"
+            aria-label="Close image"
+            onClick={() => setLightbox(null)}
+          >
+            ×
+          </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={inlineImageSrc(lightbox)} alt="Full size attachment" />
-        </button>
+          <img
+            src={inlineImageSrc(lightbox)}
+            alt="Full size attachment"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
       ) : null}
     </div>
   );
@@ -1440,26 +1467,67 @@ function ChatPane(props: {
             const inline = inlineAttachmentSrc(attachment.previewUrl);
             if (!inline) return null;
             return (
-              <button
+              <div
                 key={attachment.previewUrl}
                 className={`pending-chip ${attachment.kind}`}
-                onClick={() => props.onRemoveImage(index)}
-                disabled={props.sending}
               >
                 {attachment.kind === "video" ? (
-                  <video src={inline} muted playsInline preload="metadata" />
+                  <>
+                    <video src={inline} muted playsInline preload="metadata" />
+                    <span>{attachment.name}</span>
+                  </>
                 ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={inline} alt="Pending attachment" />
+                  <button
+                    type="button"
+                    className="pending-thumb"
+                    aria-label="Preview image"
+                    onClick={() => props.onLightbox(inline)}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={inline} alt="Pending attachment" />
+                  </button>
                 )}
-                {attachment.kind === "video" ? <span>{attachment.name}</span> : null}
+                {attachment.kind === "image" ? (
+                  <button
+                    type="button"
+                    className="pending-expand"
+                    aria-label="Expand image"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onLightbox(inline);
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                      <path
+                        d="M9 4H4v5M15 4h5v5M9 20H4v-5M20 15v5h-5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="pending-remove"
+                  aria-label="Remove attachment"
+                  disabled={props.sending}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onRemoveImage(index);
+                  }}
+                >
+                  ×
+                </button>
                 {attachment.progress !== null ? (
                   <span className="upload-progress" aria-label={`Uploading ${attachment.progress}%`}>
                     <span className="upload-spinner" />
                     {attachment.progress}%
                   </span>
                 ) : null}
-              </button>
+              </div>
             );
           })}
         </div>

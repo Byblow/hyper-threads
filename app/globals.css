@@ -435,6 +435,20 @@ button {
   .reply-btn {
     opacity: 0.72;
   }
+
+  .pending-images img,
+  .pending-chip video {
+    width: 88px;
+    height: 88px;
+  }
+
+  .pending-remove,
+  .pending-expand {
+    width: 32px;
+    height: 32px;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .reply-quote {
@@ -725,16 +739,68 @@ button {
   padding: 0;
   background: transparent;
   color: var(--ivory);
-  cursor: pointer;
+}
+
+.pending-thumb {
+  display: block;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: 8px;
 }
 
 .pending-images img,
 .pending-chip video {
-  width: 52px;
-  height: 52px;
+  width: 64px;
+  height: 64px;
   object-fit: cover;
   border-radius: 8px;
   background: #0c1410;
+}
+
+.pending-remove,
+.pending-expand {
+  position: absolute;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(244, 239, 228, 0.55);
+  border-radius: 999px;
+  background: rgba(8, 14, 11, 0.88);
+  color: var(--ivory);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.pending-remove {
+  top: 4px;
+  right: 4px;
+  font-size: 0.95rem;
+}
+
+.pending-expand {
+  left: 4px;
+  bottom: 4px;
+  color: var(--gold);
+}
+
+.pending-chip:hover .pending-remove,
+.pending-chip:hover .pending-expand,
+.pending-chip:focus-within .pending-remove,
+.pending-chip:focus-within .pending-expand {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pending-remove:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .pending-chip.video {
@@ -830,6 +896,20 @@ button {
   border-radius: 12px;
 }
 
+.lightbox-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(232, 201, 138, 0.45);
+  border-radius: 999px;
+  background: rgba(12, 20, 16, 0.92);
+  color: var(--ivory);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
 .empty-state,
 .boot-state {
   height: 100dvh;
@@ -910,6 +990,20 @@ button {
 
   .message-body {
     max-width: 88%;
+  }
+
+  .pending-images img,
+  .pending-chip video {
+    width: 88px;
+    height: 88px;
+  }
+
+  .pending-remove,
+  .pending-expand {
+    width: 32px;
+    height: 32px;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 
