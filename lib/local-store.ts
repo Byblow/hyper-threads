@@ -20,6 +20,7 @@ type SeedMessage = {
   content: string;
   commitSha?: string | null;
   previewUrl?: string | null;
+  quickReplies?: Array<string | { label: string; value?: string; style?: "primary" | "default" }>;
   offsetMins: number;
 };
 
@@ -133,6 +134,10 @@ const SEED_MESSAGES: SeedMessage[] = [
       "Which pricing model should I wire into Checkout?",
     ].join("\n"),
     commitSha: "7b2e91d",
+    quickReplies: [
+      { label: "Simple Pro ($29/mo)", value: "Go with the simple flat Pro tier at $29/mo", style: "primary" },
+      { label: "Tiered seats", value: "Go with tiered seats at $19/seat/mo", style: "default" },
+    ],
     offsetMins: 4,
   },
   {
@@ -174,6 +179,10 @@ const SEED_MESSAGES: SeedMessage[] = [
     ].join("\n"),
     commitSha: "e91d04b",
     previewUrl: "https://preview.example.com/status",
+    quickReplies: [
+      { label: "Ship it", value: "Ship it", style: "primary" },
+      "Hold for now",
+    ],
     offsetMins: 1,
   },
 ];
@@ -221,9 +230,11 @@ async function startLocal(): Promise<PGlite> {
       commit_sha text,
       preview_url text,
       client_message_id text,
+      quick_replies_json jsonb,
       created_at timestamptz not null default now()
     );
     alter table ht_messages add column if not exists client_message_id text;
+    alter table ht_messages add column if not exists quick_replies_json jsonb;
     create unique index if not exists ht_messages_client_message_id_uidx
       on ht_messages (client_message_id)
       where client_message_id is not null;
@@ -254,12 +265,28 @@ async function startLocal(): Promise<PGlite> {
   }
   for (const m of SEED_MESSAGES) {
     const createdAt = new Date(now - m.offsetMins * 60_000).toISOString();
+    const quickRepliesJson = m.quickReplies?.length ? JSON.stringify(m.quickReplies) : null;
     await db.query(
-      `insert into ht_messages (id, focus_id, sender, content, commit_sha, preview_url, created_at)
-       values ($1, $2, $3, $4, $5, $6, $7)
+      `insert into ht_messages (id, focus_id, sender, content, commit_sha, preview_url, quick_replies_json, created_at)
+       values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
        on conflict (id) do nothing`,
-      [m.id, m.focusId, m.sender, m.content, m.commitSha ?? null, m.previewUrl ?? null, createdAt],
+      [
+        m.id,
+        m.focusId,
+        m.sender,
+        m.content,
+        m.commitSha ?? null,
+        m.previewUrl ?? null,
+        quickRepliesJson,
+        createdAt,
+      ],
     );
+    if (quickRepliesJson) {
+      await db.query(`update ht_messages set quick_replies_json = $2::jsonb where id = $1`, [
+        m.id,
+        quickRepliesJson,
+      ]);
+    }
   }
   return db;
 }

@@ -549,12 +549,13 @@ export function HyperThreadsApp() {
     }));
   }
 
-  async function sendMessage() {
+  async function sendMessage(overrideContent?: string) {
     if (!active) return;
     const focusId = active.id;
     if (sendingRef.current[focusId]) return;
-    const content = draft.trim();
-    const attachments = pendingByFocus[focusId] ?? [];
+    const quickReply = typeof overrideContent === "string";
+    const content = (quickReply ? overrideContent : draft).trim();
+    const attachments = quickReply ? [] : (pendingByFocus[focusId] ?? []);
     if (!content && attachments.length === 0) return;
 
     sendingRef.current[focusId] = true;
@@ -562,7 +563,7 @@ export function HyperThreadsApp() {
     setError(null);
 
     const clientMessageId = crypto.randomUUID();
-    const replySnapshot = replyTarget;
+    const replySnapshot = quickReply ? null : replyTarget;
     const draftSnapshot = drafts[focusId] ?? "";
     const replyMessage = replySnapshot
       ? (messagesByFocus[focusId] ?? []).find((message) => message.id === replySnapshot.id)
@@ -581,24 +582,27 @@ export function HyperThreadsApp() {
       createdAt: new Date().toISOString(),
       clientMessageId,
       delivery: "sending",
+      quickReplies: [],
     };
 
     setMessagesByFocus((current) => ({
       ...current,
       [focusId]: [...(current[focusId] ?? []), optimistic],
     }));
-    setDrafts((current) => {
-      const next = { ...current };
-      delete next[focusId];
-      writeStoredDrafts(next);
-      return next;
-    });
-    setPendingByFocus((current) => {
-      const next = { ...current };
-      delete next[focusId];
-      return next;
-    });
-    setReplyTarget(null);
+    if (!quickReply) {
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[focusId];
+        writeStoredDrafts(next);
+        return next;
+      });
+      setPendingByFocus((current) => {
+        const next = { ...current };
+        delete next[focusId];
+        return next;
+      });
+      setReplyTarget(null);
+    }
     setScrollToBottomKey((current) => current + 1);
 
     try {
@@ -658,18 +662,20 @@ export function HyperThreadsApp() {
           (message) => message.clientMessageId !== clientMessageId,
         ),
       }));
-      setDrafts((current) => {
-        const next = { ...current };
-        if (draftSnapshot) next[focusId] = draftSnapshot;
-        else delete next[focusId];
-        writeStoredDrafts(next);
-        return next;
-      });
-      setPendingByFocus((current) => ({
-        ...current,
-        [focusId]: attachments,
-      }));
-      setReplyTarget(replySnapshot);
+      if (!quickReply) {
+        setDrafts((current) => {
+          const next = { ...current };
+          if (draftSnapshot) next[focusId] = draftSnapshot;
+          else delete next[focusId];
+          writeStoredDrafts(next);
+          return next;
+        });
+        setPendingByFocus((current) => ({
+          ...current,
+          [focusId]: attachments,
+        }));
+        setReplyTarget(replySnapshot);
+      }
       setError(err instanceof Error ? err.message : "Could not send");
     } finally {
       sendingRef.current[focusId] = false;
@@ -767,6 +773,7 @@ export function HyperThreadsApp() {
               onPatch={patchActive}
               onArchiveOpen={() => setArchivedOpen(true)}
               onSend={() => void sendMessage()}
+              onQuickReply={(value) => void sendMessage(value)}
               onFiles={(files) => void attachFiles(files)}
               onRemoveImage={(index) =>
                 updatePending(active.id, (current) => {
@@ -810,6 +817,7 @@ export function HyperThreadsApp() {
                   onPatch={patchActive}
                   onArchiveOpen={() => setArchivedOpen(true)}
                   onSend={() => void sendMessage()}
+                  onQuickReply={(value) => void sendMessage(value)}
                   onFiles={(files) => void attachFiles(files)}
                   onRemoveImage={(index) =>
                     updatePending(active.id, (current) => {
@@ -913,6 +921,7 @@ function ChatPane(props: {
   onPatch: (patch: Record<string, unknown>) => Promise<void>;
   onArchiveOpen: () => void;
   onSend: () => void;
+  onQuickReply: (value: string) => void;
   onFiles: (files: FileList | File[]) => void;
   onRemoveImage: (index: number) => void;
   onLightbox: (src: string) => void;
@@ -1175,9 +1184,12 @@ function ChatPane(props: {
 
       <div className="message-list-wrap">
         <div className="message-list" ref={listRef}>
-        {props.messages.map((message) => {
+        {props.messages.map((message, index) => {
           const reply = parseReplyContent(message.content);
           const body = reply ? reply.body : message.content;
+          const isLatest = index === props.messages.length - 1;
+          const quickReplies = message.sender === "bot" ? (message.quickReplies ?? []) : [];
+          const quickRepliesEnabled = isLatest && !props.sending;
           const replyButton = (
             <button
               type="button"
@@ -1320,6 +1332,26 @@ function ChatPane(props: {
               </div>
             ) : null}
           </article>
+          {quickReplies.length ? (
+            <div className="quick-replies" role="group" aria-label="Quick replies">
+              {quickReplies.map((option) => (
+                <button
+                  key={`${message.id}-${option.label}-${option.value}`}
+                  type="button"
+                  className={`quick-reply ${option.style === "primary" ? "primary" : "default"}${
+                    quickRepliesEnabled ? "" : " spent"
+                  }`}
+                  disabled={!quickRepliesEnabled}
+                  onClick={() => {
+                    if (!quickRepliesEnabled) return;
+                    props.onQuickReply(option.value || option.label);
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           </div>
           {message.sender === "bot" ? replyButton : null}
           </div>

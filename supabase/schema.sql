@@ -35,7 +35,9 @@ create index if not exists ht_focus_threads_active_number_idx
 create index if not exists ht_focus_threads_last_viewed_idx
   on public.ht_focus_threads (last_viewed_at desc nulls last);
 
--- 2. Thread messages (supports markdown, image/video attachments, commit badges, and dedup)
+-- 2. Thread messages (supports markdown, image/video attachments, commit badges, dedup, and bot quick replies)
+--    quick_replies_json is optional. Each entry may be a plain string ("Send")
+--    or { "label": string, "value"?: string, "style"?: "primary" | "default" }.
 create table if not exists public.ht_messages (
   id uuid primary key default gen_random_uuid(),
   focus_id uuid not null references public.ht_focus_threads(id) on delete cascade,
@@ -45,11 +47,15 @@ create table if not exists public.ht_messages (
   commit_sha text,
   preview_url text,
   client_message_id text,
+  quick_replies_json jsonb,
   created_at timestamptz not null default now()
 );
 
 alter table public.ht_messages
   add column if not exists client_message_id text;
+
+alter table public.ht_messages
+  add column if not exists quick_replies_json jsonb;
 
 create index if not exists ht_messages_focus_created_idx
   on public.ht_messages (focus_id, created_at asc);

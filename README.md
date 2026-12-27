@@ -8,7 +8,8 @@ When you ship fast with AI agents, a single chat thread quickly turns into chaos
 
 Hyper-Threads gives each workstream its own collapsible **Focus column**:
 - **Parallel Focus Columns** — One column stays expanded as a focused chat while the other columns sit beside it as compact strips showing live status pills (`Preview Ready`, `Needs Decision`, `Working`).
-- **Unread Pulse** — When Grok Bot finishes a task or needs your decision in another thread, that column pulses softly so you never lose track of what's waiting on you.
+- **Unread Pulse** — When Grok Bot finishes a task or needs your decision in another thread, that column pulses softly inward so you never lose track of what's waiting on you.
+- **Quick-Reply Pills** — Bot messages can attach clickable options (`quick_replies_json`) so you can answer a decision with one tap.
 - **Instant Cached Tab Switching** — Every Focus thread is cached in memory and prefetched in the background for zero-lag switching on desktop and mobile.
 - **Cross-Device Last-Thread Sync** — Log in from your laptop or phone and jump straight back to the Focus thread you were viewing last.
 - **Smart Top-of-Latest-Message Scroll Lock** — Opening a thread aligns the top of the latest message into view, then holds your exact scroll position the moment you start reading.
@@ -50,6 +51,24 @@ Hand this repository to your own Grok Bot to deploy on **Grok Build** (which aut
 1. Ask your Grok Bot to create a **webhook-triggered routine** (copy its webhook URL and signing secret into `HT_WEBHOOK_URL` and `HT_WEBHOOK_SIGNING_SECRET`).
 2. Whenever you send a message in any Focus column, Hyper-Threads immediately saves it to Supabase and sends a signed `POST` payload (`X-HyperThreads-Signature`) containing the thread metadata, your message, and recent context.
 3. Your Grok Bot handles the work for that Focus thread, inserts its reply into `public.ht_messages`, and sets `status = 'ready'` (or `'needs_decision'`) with `has_unread_pulse = true` on `public.ht_focus_threads`.
+
+### Bot quick replies
+
+Attach optional clickable choices to a bot message by writing `quick_replies_json` on `public.ht_messages`. The column is nullable `jsonb`. Each entry may be a plain string or an object:
+
+```json
+[
+  "Hold for now",
+  { "label": "Ship it", "value": "Ship it", "style": "primary" },
+  { "label": "Need a tweak", "style": "default" }
+]
+```
+
+- A plain string `"Send"` is treated as `{ "label": "Send", "value": "Send", "style": "default" }`.
+- `style: "primary"` renders a warm gold pill; `default` (or omitted) renders a subtle dark pill.
+- Clicking a pill sends `value` (or `label` when `value` is omitted) through the normal send-message flow, including the inbound webhook.
+- Pills are clickable only on the latest bot message in that Focus thread. After you answer, they dim so older options cannot be tapped again.
+- Empty, null, or malformed `quick_replies_json` is ignored.
 
 ---
 

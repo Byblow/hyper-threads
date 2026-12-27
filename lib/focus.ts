@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { localSql } from "./local-store";
 import { isDemoMode, supabaseConfigured, supabaseRest } from "./supabase";
 import type { DataStage } from "./stage";
-import { parseImages, safeHttpUrl, isFocusStatus } from "./validate";
-import type { ChatMessage, FocusStatus, FocusThread, MessageSender } from "./types";
+import { parseImages, parseQuickReplies, safeHttpUrl, isFocusStatus } from "./validate";
+import type { ChatMessage, FocusStatus, FocusThread, MessageSender, QuickReply } from "./types";
 
 type ThreadRow = {
   id: string;
@@ -30,8 +30,12 @@ type MessageRow = {
   commit_sha: string | null;
   preview_url: string | null;
   client_message_id?: string | null;
+  quick_replies_json?: unknown;
   created_at: string | Date;
 };
+
+const MESSAGE_COLUMNS =
+  "id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id, quick_replies_json, created_at";
 
 function iso(value: string | Date): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
@@ -71,6 +75,7 @@ function mapMessage(row: MessageRow): ChatMessage {
     previewUrl: safeHttpUrl(row.preview_url),
     createdAt: iso(row.created_at),
     clientMessageId: row.client_message_id ?? null,
+    quickReplies: parseQuickReplies(row.quick_replies_json),
   };
 }
 
@@ -142,7 +147,7 @@ export async function listMessages(
     return rows.map(mapMessage).reverse();
   }
   const rows = await localSql<MessageRow>(
-    `select id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id, created_at
+    `select ${MESSAGE_COLUMNS}
        from ht_messages
       where focus_id = $1
       order by created_at desc
@@ -274,7 +279,7 @@ export async function findMessageByClientId(
     return rows[0] ? mapMessage(rows[0]) : null;
   }
   const rows = await localSql<MessageRow>(
-    `select id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id, created_at
+    `select ${MESSAGE_COLUMNS}
        from ht_messages
       where client_message_id = $1
       limit 1`,
@@ -299,7 +304,7 @@ export async function findRecentDuplicateUserMessage(
     recent = rows.map(mapMessage);
   } else {
     const rows = await localSql<MessageRow>(
-      `select id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id, created_at
+      `select ${MESSAGE_COLUMNS}
          from ht_messages
         where focus_id = $1
           and sender = 'user'
@@ -325,12 +330,15 @@ export async function insertMessage(
     commitSha?: string | null;
     previewUrl?: string | null;
     clientMessageId?: string | null;
+    quickReplies?: QuickReply[] | null;
   },
 ): Promise<ChatMessage> {
   if (!storeWritable(stage)) throw new Error("Focus store is read-only");
   const id = randomUUID();
   const images = input.images ?? [];
   const clientMessageId = input.clientMessageId ?? null;
+  const quickReplies = input.quickReplies?.length ? parseQuickReplies(input.quickReplies) : [];
+  const quickRepliesJson = quickReplies.length ? quickReplies : null;
   if (liveStore(stage)) {
     const rows = await supabaseRest<MessageRow[]>("ht_messages", {
       method: "POST",
@@ -343,13 +351,14 @@ export async function insertMessage(
         commit_sha: input.commitSha ?? null,
         preview_url: input.previewUrl ?? null,
         client_message_id: clientMessageId,
+        quick_replies_json: quickRepliesJson,
       }),
     });
     return mapMessage(rows[0]);
   }
   await localSql(
-    `insert into ht_messages (id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id)
-     values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
+    `insert into ht_messages (id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id, quick_replies_json)
+     values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb)`,
     [
       id,
       input.focusId,
@@ -359,10 +368,11 @@ export async function insertMessage(
       input.commitSha ?? null,
       input.previewUrl ?? null,
       clientMessageId,
+      quickRepliesJson ? JSON.stringify(quickRepliesJson) : null,
     ],
   );
   const rows = await localSql<MessageRow>(
-    `select id, focus_id, sender, content, images_json, commit_sha, preview_url, client_message_id, created_at
+    `select ${MESSAGE_COLUMNS}
        from ht_messages
       where id = $1`,
     [id],

@@ -1,5 +1,5 @@
 import { normalizeStoredAttachmentUrl } from "./attachments";
-import { FOCUS_STATUSES, type FocusStatus } from "./types";
+import { FOCUS_STATUSES, type FocusStatus, type QuickReply, type QuickReplyStyle } from "./types";
 
 const DATA_IMAGE =
   /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -28,6 +28,54 @@ export function clipText(value: unknown, max: number): string {
 
 export function isStoredAttachmentUrl(value: string): boolean {
   return normalizeStoredAttachmentUrl(value) !== null;
+}
+
+const MAX_QUICK_REPLIES = 8;
+const MAX_QUICK_REPLY_TEXT = 200;
+
+function clipQuickReplyText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, MAX_QUICK_REPLY_TEXT);
+}
+
+function parseQuickReplyStyle(value: unknown): QuickReplyStyle {
+  return value === "primary" ? "primary" : "default";
+}
+
+function parseQuickReplyEntry(value: unknown): QuickReply | null {
+  if (typeof value === "string") {
+    const label = clipQuickReplyText(value);
+    if (!label) return null;
+    return { label, value: label, style: "default" };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const label = clipQuickReplyText(record.label);
+  if (!label) return null;
+  const explicitValue = clipQuickReplyText(record.value);
+  return {
+    label,
+    value: explicitValue || label,
+    style: parseQuickReplyStyle(record.style),
+  };
+}
+
+export function parseQuickReplies(value: unknown): QuickReply[] {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  const replies: QuickReply[] = [];
+  for (const item of parsed.slice(0, MAX_QUICK_REPLIES)) {
+    const reply = parseQuickReplyEntry(item);
+    if (reply) replies.push(reply);
+  }
+  return replies;
 }
 
 export function parseImages(value: unknown): string[] {

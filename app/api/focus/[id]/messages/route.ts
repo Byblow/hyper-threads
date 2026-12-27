@@ -70,6 +70,10 @@ function scheduleDemoReply(stage: DataStage, thread: FocusThread, userContent: s
           images: [],
           commitSha: "c83f19a",
           previewUrl: thread.previewUrl ?? "https://preview.example.com/billing",
+          quickReplies: [
+            { label: "Looks good", value: "Looks good", style: "primary" },
+            { label: "Need a tweak", value: "Need a tweak", style: "default" },
+          ],
         });
         await updateThread(stage, thread.id, {
           status: "ready",

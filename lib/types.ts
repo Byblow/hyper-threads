@@ -8,6 +8,13 @@ export const FOCUS_STATUSES = [
 
 export type FocusStatus = (typeof FOCUS_STATUSES)[number];
 export type MessageSender = "user" | "bot";
+export type QuickReplyStyle = "primary" | "default";
+
+export type QuickReply = {
+  label: string;
+  value: string;
+  style: QuickReplyStyle;
+};
 
 export type FocusThread = {
   id: string;
@@ -36,6 +43,7 @@ export type ChatMessage = {
   createdAt: string;
   clientMessageId?: string | null;
   delivery?: "sending" | "sent";
+  quickReplies: QuickReply[];
 };
 
 export type FocusListResponse = {

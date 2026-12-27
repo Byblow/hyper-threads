@@ -68,6 +68,7 @@ export async function notifyCodingManager(input: {
       sender: item.sender,
       content: item.content,
       createdAt: item.createdAt,
+      quickReplies: item.quickReplies,
     })),
     ...(input.replyTo
       ? {
