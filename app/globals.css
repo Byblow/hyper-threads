@@ -123,6 +123,7 @@ button {
 
 .strip-title {
   flex: 1;
+  min-height: 0;
   writing-mode: vertical-rl;
   transform: rotate(180deg);
   letter-spacing: 0.12em;
@@ -132,6 +133,49 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.strip-status-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 92px;
+  max-height: 104px;
+}
+
+.strip-status {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  letter-spacing: 0.08em;
+  font-size: 0.64rem;
+  line-height: 1;
+  max-height: 78px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ivory-dim);
+}
+
+.strip-status.working {
+  color: #b7d7c4;
+}
+
+.strip-status.needs_decision {
+  color: #e8843a;
+}
+
+.strip-status.ready {
+  color: var(--gold);
+}
+
+.strip-status.merged {
+  color: var(--gold-deep);
+}
+
+.strip-status.idle {
+  color: var(--ivory-dim);
 }
 
 .status-dot {
@@ -296,13 +340,36 @@ button {
   gap: 6px;
 }
 
-.agent-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--sage);
-  box-shadow: 0 0 0 0 rgba(61, 107, 82, 0.55);
-  animation: breathe 1.8s ease-in-out infinite;
+.agent-spinner {
+  display: block;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.agent-spinner-dot {
+  fill: #b7d7c4;
+  opacity: 0.22;
+  animation: agent-dot-chase 0.96s ease-in-out infinite;
+}
+
+.agent-spinner-dot.d0 { animation-delay: 0s; }
+.agent-spinner-dot.d1 { animation-delay: 0.16s; }
+.agent-spinner-dot.d3 { animation-delay: 0.32s; }
+.agent-spinner-dot.d5 { animation-delay: 0.48s; }
+.agent-spinner-dot.d4 { animation-delay: 0.64s; }
+.agent-spinner-dot.d2 { animation-delay: 0.8s; }
+
+@keyframes agent-dot-chase {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  18% {
+    opacity: 1;
+  }
+  42% {
+    opacity: 0.28;
+  }
 }
 
 .status-badge.working {
@@ -1042,10 +1109,14 @@ button {
   .pane.collapsed.pulse-ready,
   .pane.collapsed.pulse-decision,
   .status-dot.working,
-  .agent-live-dot,
+  .agent-spinner-dot,
   .mobile-pill.pulse-ready,
   .mobile-pill.pulse-decision {
     animation: none;
     transition: none;
+  }
+
+  .agent-spinner-dot {
+    opacity: 0.85;
   }
 }

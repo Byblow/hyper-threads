@@ -38,6 +38,31 @@ function pulseClass(thread: FocusThread): string {
   return "pulse-ready";
 }
 
+function agentIsWorking(thread: FocusThread): boolean {
+  return thread.status === "working" && Boolean(thread.agentUrl);
+}
+
+function stripStatusLabel(thread: FocusThread): string {
+  if (thread.status === "working") return thread.agentUrl ? "Agent working" : "Working";
+  if (thread.status === "needs_decision") return "Needs decision";
+  if (thread.status === "ready") return "Ready";
+  if (thread.status === "merged") return "Merged";
+  return "Idle";
+}
+
+function AgentSpinner() {
+  return (
+    <svg className="agent-spinner" viewBox="0 0 10 14" width="10" height="14" aria-hidden="true">
+      <circle className="agent-spinner-dot d0" cx="2.4" cy="2.3" r="1.15" />
+      <circle className="agent-spinner-dot d1" cx="7.6" cy="2.3" r="1.15" />
+      <circle className="agent-spinner-dot d2" cx="2.4" cy="7" r="1.15" />
+      <circle className="agent-spinner-dot d3" cx="7.6" cy="7" r="1.15" />
+      <circle className="agent-spinner-dot d4" cx="2.4" cy="11.7" r="1.15" />
+      <circle className="agent-spinner-dot d5" cx="7.6" cy="11.7" r="1.15" />
+    </svg>
+  );
+}
+
 async function readJson<T>(response: Response): Promise<T> {
   const text = await response.text();
   const contentType = response.headers.get("content-type") ?? "";
@@ -916,7 +941,14 @@ export function HyperThreadsApp() {
                 >
                   <span className="strip-number">{thread.number}</span>
                   <span className="strip-title">{thread.title}</span>
-                  <span className={`status-dot ${thread.status}`} />
+                  <span className="strip-status-block">
+                    {agentIsWorking(thread) ? (
+                      <AgentSpinner />
+                    ) : (
+                      <span className={`status-dot ${thread.status}`} />
+                    )}
+                    <span className={`strip-status ${thread.status}`}>{stripStatusLabel(thread)}</span>
+                  </span>
                 </button>
               </section>
             ),
@@ -1248,7 +1280,7 @@ function ChatPane(props: {
             target="_blank"
             rel="noopener noreferrer"
           >
-            {thread.status === "working" ? <span className="agent-live-dot" aria-hidden="true" /> : null}
+            {thread.status === "working" ? <AgentSpinner /> : null}
             Build Agent ↗
           </a>
         ) : null}
