@@ -16,7 +16,7 @@ Hyper-Threads gives each workstream its own collapsible **Focus column**:
 - **Mobile-First Compose** — Press `Enter` for new lines without accidental sends; tap the double-tap-proof Send button for instant optimistic bubbles with server-side deduplication.
 - **Screenshots & Short Videos** — Drop screenshots or short screen recordings (MP4, MOV, WebM up to 50 MB) straight into a thread via signed Supabase Storage uploads.
 - **Per-Thread Drafts & Archive** — Unsent drafts stay isolated per Focus column, and finished threads tuck neatly into the archive.
-- **Build Agent Links** — Set `agent_url` on a Focus to show a **Build Agent ↗** header pill, with a live pulsing dot while that Focus is `working`. **Agents ↗** always opens [cursor.com/agents](https://cursor.com/agents).
+- **Build Agent Links** — Set `agent_url` on a Focus to show a **Build Agent ↗** header pill, with a live pulsing dot while that Focus is `working`. Open **More options** (`⋯`) for status, commit, files changed, **Archived**, and **Agents ↗** ([cursor.com/agents](https://cursor.com/agents)). The empty workspace still shows **Archived** and **Agents ↗**.
 
 ---
 
@@ -55,7 +55,7 @@ Hand this repository to your own Grok Bot to deploy on **Grok Build** (which aut
 
 ### Build Agent links
 
-`public.ht_focus_threads.agent_url` is optional `text`. When it is a valid `http://` or `https://` URL, the Focus header shows a **Build Agent ↗** pill that opens that URL in a new tab. While `status = 'working'`, the pill includes a live pulsing dot. Leave `agent_url` null or empty to hide the per-Focus pill. The global **Agents ↗** link always points to `https://cursor.com/agents`.
+`public.ht_focus_threads.agent_url` is optional `text`. When it is a valid `http://` or `https://` URL, the Focus header shows a **Build Agent ↗** pill that opens that URL in a new tab. While `status = 'working'`, the pill includes a live pulsing dot. Leave `agent_url` null or empty to hide the per-Focus pill. Status, commit SHA, files changed, **Archived**, and the global **Agents ↗** link (`https://cursor.com/agents`) live in the header **More options** menu. When no Focus is expanded, **Archived** and **Agents ↗** stay on the empty workspace.
 
 ### Bot quick replies
 

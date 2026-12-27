@@ -24,10 +24,10 @@ import type {
   FocusThread,
 } from "@/lib/types";
 
-const STATUS_LABEL: Record<FocusStatus, string> = {
+const MENU_STATUS_LABEL: Record<FocusStatus, string> = {
   idle: "Idle",
   working: "Working",
-  ready: "Preview Ready",
+  ready: "Ready",
   needs_decision: "Needs Decision",
   merged: "Merged",
 };
@@ -1062,6 +1062,8 @@ function ChatPane(props: {
   const lastMessageIdByFocus = useRef<Record<string, string | null>>({});
   const lastScrollKey = useRef(props.scrollToBottomKey);
   const [showJump, setShowJump] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const clockMinute = useSyncExternalStore(
     subscribeMessageClock,
     messageClockSnapshot,
@@ -1199,6 +1201,22 @@ function ChatPane(props: {
   }, [props.replyTarget]);
 
   useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
+
+  useEffect(() => {
     const node = composerRef.current;
     resizeComposer(node);
     const frame = window.requestAnimationFrame(() => resizeComposer(node));
@@ -1284,13 +1302,6 @@ function ChatPane(props: {
             Build Agent ↗
           </a>
         ) : null}
-        <span className={`status-badge ${thread.status}`}>
-          {thread.status === "working" && !props.webhookLinked ? "Saved" : STATUS_LABEL[thread.status]}
-        </span>
-        {thread.commitSha ? <span className="meta-chip">{thread.commitSha.slice(0, 7)}</span> : null}
-        {thread.filesChanged != null ? (
-          <span className="meta-chip">{thread.filesChanged} files</span>
-        ) : null}
         <button
           className="archive-btn"
           onClick={() => void props.onPatch({ archived: !thread.archived })}
@@ -1304,17 +1315,65 @@ function ChatPane(props: {
         >
           Mark unread
         </button>
-        <button className="archived-btn" onClick={props.onArchiveOpen}>
-          Archived
-        </button>
-        <a
-          className="agents-link"
-          href="https://cursor.com/agents"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Agents ↗
-        </a>
+        <div className="header-more" ref={moreRef}>
+          <button
+            type="button"
+            className="more-btn"
+            aria-label="More options"
+            aria-expanded={moreOpen}
+            aria-haspopup="menu"
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            ⋯
+          </button>
+          {moreOpen ? (
+            <div className="header-menu" role="menu">
+              <div className="header-menu-info">
+                <div className={`header-menu-status ${thread.status}`}>
+                  {agentIsWorking(thread) ? (
+                    <AgentSpinner />
+                  ) : (
+                    <span className={`status-dot ${thread.status}`} />
+                  )}
+                  <span>
+                    Status:{" "}
+                    {thread.status === "working" && !props.webhookLinked
+                      ? "Saved"
+                      : MENU_STATUS_LABEL[thread.status]}
+                  </span>
+                </div>
+                {thread.commitSha ? (
+                  <div className="header-menu-meta commit">Commit: {thread.commitSha.slice(0, 7)}</div>
+                ) : null}
+                {thread.filesChanged != null ? (
+                  <div className="header-menu-meta">{thread.filesChanged} files</div>
+                ) : null}
+              </div>
+              <div className="header-menu-divider" />
+              <button
+                type="button"
+                className="header-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false);
+                  props.onArchiveOpen();
+                }}
+              >
+                Archived
+              </button>
+              <a
+                className="header-menu-item"
+                role="menuitem"
+                href="https://cursor.com/agents"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMoreOpen(false)}
+              >
+                Agents ↗
+              </a>
+            </div>
+          ) : null}
+        </div>
         {props.sampleData ? (
           <div className="webhook-note">
             Sample data — add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Secrets
