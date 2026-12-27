@@ -219,6 +219,7 @@ function safeHref(href?: string): string | undefined {
 
 const COMPOSER_MAX_HEIGHT_PX = 156;
 const DRAFTS_STORAGE_KEY = "ht_focus_drafts_v1";
+const EMPTY_FOCUS_STORAGE_KEY = "ht-active-focus-empty";
 
 function readStoredDrafts(): Record<string, string> {
   try {
@@ -305,16 +306,20 @@ function mergeThreadMessages(
   return leftover.length ? [...incoming, ...leftover] : incoming;
 }
 
+function isExplicitlyUnread(thread: FocusThread): boolean {
+  return thread.hasUnreadPulse && !thread.lastViewedAt;
+}
+
 function pickActiveThread(threads: FocusThread[]): FocusThread | null {
   const open = threads.filter((thread) => !thread.archived);
-  const viewed = open.filter((thread) => thread.lastViewedAt);
+  const viewed = open.filter((thread) => thread.lastViewedAt && !isExplicitlyUnread(thread));
   if (viewed.length) {
     return viewed.reduce((latest, thread) =>
       Date.parse(thread.lastViewedAt ?? "") > Date.parse(latest.lastViewedAt ?? "") ? thread : latest,
     );
   }
   const quiet = open.filter((thread) => !thread.hasUnreadPulse);
-  return quiet[0] ?? open[0] ?? threads[0] ?? null;
+  return quiet[0] ?? null;
 }
 
 function subscribeMessageClock(onStoreChange: () => void) {
@@ -382,7 +387,9 @@ export function HyperThreadsApp() {
     () => threads.filter((thread) => thread.archived),
     [threads],
   );
-  const active = activeThreads.find((thread) => thread.id === activeId) ?? activeThreads[0] ?? null;
+  const active = activeId
+    ? (activeThreads.find((thread) => thread.id === activeId) ?? null)
+    : null;
   const messages = active ? (messagesByFocus[active.id] ?? []) : [];
   const draft = active ? (drafts[active.id] ?? "") : "";
   const pendingImages = active ? (pendingByFocus[active.id] ?? []) : [];
@@ -422,17 +429,22 @@ export function HyperThreadsApp() {
       try {
         const next = await refreshThreads();
         if (cancelled) return;
-        const chosen = pickActiveThread(next);
+        const keepEmpty = window.localStorage.getItem(EMPTY_FOCUS_STORAGE_KEY) === "1";
+        const chosen = keepEmpty ? null : pickActiveThread(next);
+        const prefetch = next
+          .filter((thread) => !thread.archived && thread.id !== chosen?.id)
+          .map((thread) => loadFocus(thread.id).catch(() => undefined));
         if (chosen) {
           setActiveId(chosen.id);
           window.localStorage.setItem("ht-active-focus", chosen.id);
+          window.localStorage.removeItem(EMPTY_FOCUS_STORAGE_KEY);
           void fetch(`/api/focus/${chosen.id}/view`, { method: "POST" }).catch(() => undefined);
-          const prefetch = next
-            .filter((thread) => !thread.archived && thread.id !== chosen.id)
-            .map((thread) => loadFocus(thread.id).catch(() => undefined));
           await loadFocus(chosen.id, chosen.hasUnreadPulse);
-          void Promise.all(prefetch);
+        } else {
+          setActiveId(null);
+          window.localStorage.removeItem("ht-active-focus");
         }
+        void Promise.all(prefetch);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Could not load Focus columns");
       } finally {
@@ -445,10 +457,9 @@ export function HyperThreadsApp() {
   }, [loadFocus, refreshThreads]);
 
   useEffect(() => {
-    if (!active?.id) return;
     const timer = window.setInterval(() => {
       void refreshThreads().catch(() => undefined);
-      void loadFocus(active.id).catch(() => undefined);
+      if (active?.id) void loadFocus(active.id).catch(() => undefined);
     }, 2500);
     return () => window.clearInterval(timer);
   }, [active?.id, loadFocus, refreshThreads]);
@@ -491,6 +502,7 @@ export function HyperThreadsApp() {
   function openFocus(thread: FocusThread) {
     setActiveId(thread.id);
     window.localStorage.setItem("ht-active-focus", thread.id);
+    window.localStorage.removeItem(EMPTY_FOCUS_STORAGE_KEY);
     setError(null);
     setReplyTarget(null);
     void fetch(`/api/focus/${thread.id}/view`, { method: "POST" }).catch(() => undefined);
@@ -501,8 +513,6 @@ export function HyperThreadsApp() {
   async function markActiveUnread() {
     if (!active) return;
     const focusId = active.id;
-    const index = activeThreads.findIndex((thread) => thread.id === focusId);
-    const neighbor = activeThreads[index + 1] ?? activeThreads[index - 1] ?? null;
     try {
       const data = await readJson<{ thread: FocusThread }>(
         await fetch(`/api/focus/${focusId}/unread`, { method: "POST" }),
@@ -510,8 +520,11 @@ export function HyperThreadsApp() {
       setThreads((current) =>
         current.map((thread) => (thread.id === data.thread.id ? data.thread : thread)),
       );
+      setActiveId(null);
+      window.localStorage.removeItem("ht-active-focus");
+      window.localStorage.setItem(EMPTY_FOCUS_STORAGE_KEY, "1");
+      setReplyTarget(null);
       setError(null);
-      if (neighbor) openFocus(neighbor);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not mark this Focus column unread");
     }
@@ -741,18 +754,31 @@ export function HyperThreadsApp() {
   }
 
   if (booting) return <div className="boot-state">Opening Hyper-Threads…</div>;
-  if (!active) {
-    return (
-      <div className="empty-state">
-        <div>
-          <p>No open Focus columns.</p>
-          <button className="preview-link" onClick={() => void addFocus()}>
-            Add a Focus column
+
+  const emptyWorkspace = (
+    <div className="workspace-empty">
+      <div>
+        <p>
+          {activeThreads.length
+            ? isMobile
+              ? "Select a Focus, or click + to start a new one."
+              : "Select a Focus on the left, or click + to start a new one."
+            : "No open Focus columns."}
+        </p>
+        {error ? <p className="workspace-empty-note">{error}</p> : null}
+        <div className="workspace-empty-actions">
+          {!activeThreads.length ? (
+            <button className="preview-link" onClick={() => void addFocus()}>
+              Add a Focus column
+            </button>
+          ) : null}
+          <button className="archived-btn" onClick={() => setArchivedOpen(true)}>
+            Archived
           </button>
         </div>
       </div>
-    );
-  }
+    </div>
+  );
 
   return (
     <div className="app-shell">
@@ -763,7 +789,7 @@ export function HyperThreadsApp() {
               <button
                 key={thread.id}
                 id={`mobile-focus-${thread.id}`}
-                className={`mobile-pill ${thread.id === active.id ? "active" : ""} ${pulseClass(thread)}`}
+                className={`mobile-pill ${active && thread.id === active.id ? "active" : ""} ${pulseClass(thread)}`}
                 onClick={() => openFocus(thread)}
                 title={thread.title}
                 aria-label={`Focus ${thread.number}: ${thread.title}`}
@@ -776,50 +802,54 @@ export function HyperThreadsApp() {
             </button>
           </div>
           <div className="mobile-chat">
-            <ChatPane
-              key={active.id}
-              thread={active}
-              messages={messages}
-              webhookLinked={webhookLinked}
-              sampleData={sampleData}
-              draft={draft}
-              pendingImages={pendingImages}
-              sending={sending}
-              error={error}
-              editing={editing}
-              onDraft={updateDraft}
-              onEdit={setEditing}
-              onPatch={patchActive}
-              onArchiveOpen={() => setArchivedOpen(true)}
-              onMarkUnread={() => void markActiveUnread()}
-              onSend={() => void sendMessage()}
-              onQuickReply={(value) => void sendMessage(value)}
-              onFiles={(files) => void attachFiles(files)}
-              onRemoveImage={(index) =>
-                updatePending(active.id, (current) => {
-                  const removed = current[index];
-                  if (removed) URL.revokeObjectURL(removed.previewUrl);
-                  return current.filter((_, i) => i !== index);
-                })
-              }
-              onLightbox={setLightbox}
-              scrollToBottomKey={scrollToBottomKey}
-              replyTarget={replyTarget}
-              onReply={(message) =>
-                setReplyTarget({
-                  id: message.id,
-                  sender: message.sender,
-                  snippet: replySnippet(message),
-                })
-              }
-              onCancelReply={() => setReplyTarget(null)}
-            />
+            {active ? (
+              <ChatPane
+                key={active.id}
+                thread={active}
+                messages={messages}
+                webhookLinked={webhookLinked}
+                sampleData={sampleData}
+                draft={draft}
+                pendingImages={pendingImages}
+                sending={sending}
+                error={error}
+                editing={editing}
+                onDraft={updateDraft}
+                onEdit={setEditing}
+                onPatch={patchActive}
+                onArchiveOpen={() => setArchivedOpen(true)}
+                onMarkUnread={() => void markActiveUnread()}
+                onSend={() => void sendMessage()}
+                onQuickReply={(value) => void sendMessage(value)}
+                onFiles={(files) => void attachFiles(files)}
+                onRemoveImage={(index) =>
+                  updatePending(active.id, (current) => {
+                    const removed = current[index];
+                    if (removed) URL.revokeObjectURL(removed.previewUrl);
+                    return current.filter((_, i) => i !== index);
+                  })
+                }
+                onLightbox={setLightbox}
+                scrollToBottomKey={scrollToBottomKey}
+                replyTarget={replyTarget}
+                onReply={(message) =>
+                  setReplyTarget({
+                    id: message.id,
+                    sender: message.sender,
+                    snippet: replySnippet(message),
+                  })
+                }
+                onCancelReply={() => setReplyTarget(null)}
+              />
+            ) : (
+              emptyWorkspace
+            )}
           </div>
         </>
       ) : (
         <div className="accordion">
           {activeThreads.map((thread) =>
-            thread.id === active.id ? (
+            active && thread.id === active.id ? (
               <section key={thread.id} id={`desktop-focus-${thread.id}`} className="pane expanded">
                 <ChatPane
                   key={thread.id}
@@ -874,6 +904,7 @@ export function HyperThreadsApp() {
               </section>
             ),
           )}
+          {!active ? <section className="pane expanded">{emptyWorkspace}</section> : null}
           <section className="pane add-strip">
             <button className="add-button" onClick={() => void addFocus()} aria-label="Add Focus column">
               <span className="strip-number">+</span>

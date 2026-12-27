@@ -8,7 +8,7 @@ When you ship fast with AI agents, a single chat thread quickly turns into chaos
 
 Hyper-Threads gives each workstream its own collapsible **Focus column**:
 - **Parallel Focus Columns** — One column stays expanded as a focused chat while the other columns sit beside it as compact strips showing live status pills (`Preview Ready`, `Needs Decision`, `Working`).
-- **Unread Pulse** — When Grok Bot finishes a task or needs your decision in another thread, that column pulses softly inward so you never lose track of what's waiting on you. Use **Mark unread** in an expanded Focus header to collapse that column and keep its tab pulsing until you open it again.
+- **Unread Pulse** — When Grok Bot finishes a task or needs your decision in another thread, that column pulses softly inward so you never lose track of what's waiting on you. Use **Mark unread** in an expanded Focus header to collapse that column into a pulsing tab and leave the workspace empty until you open a Focus again.
 - **Quick-Reply Pills** — Bot messages can attach clickable options (`quick_replies_json`) so you can answer a decision with one tap.
 - **Instant Cached Tab Switching** — Every Focus thread is cached in memory and prefetched in the background for zero-lag switching on desktop and mobile.
 - **Cross-Device Last-Thread Sync** — Log in from your laptop or phone and jump straight back to the Focus thread you were viewing last.
