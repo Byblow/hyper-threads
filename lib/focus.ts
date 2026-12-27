@@ -12,6 +12,7 @@ type ThreadRow = {
   branch: string;
   status: string;
   preview_url: string | null;
+  agent_url?: string | null;
   commit_sha: string | null;
   files_changed: number | null;
   has_unread_pulse: boolean;
@@ -20,6 +21,9 @@ type ThreadRow = {
   created_at: string | Date;
   updated_at: string | Date;
 };
+
+const THREAD_COLUMNS =
+  "id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, archived, last_viewed_at, created_at, updated_at";
 
 type MessageRow = {
   id: string;
@@ -49,6 +53,7 @@ function mapThread(row: ThreadRow): FocusThread {
     branch: row.branch,
     status: isFocusStatus(row.status) ? row.status : "idle",
     previewUrl: safeHttpUrl(row.preview_url),
+    agentUrl: safeHttpUrl(row.agent_url),
     commitSha: row.commit_sha,
     filesChanged: row.files_changed == null ? null : Number(row.files_changed),
     hasUnreadPulse: Boolean(row.has_unread_pulse),
@@ -110,8 +115,7 @@ export async function listThreads(stage: DataStage): Promise<FocusThread[]> {
     return rows.map(mapThread);
   }
   const rows = await localSql<ThreadRow>(
-    `select id, number, title, branch, status, preview_url, commit_sha, files_changed,
-            has_unread_pulse, archived, last_viewed_at, created_at, updated_at
+    `select ${THREAD_COLUMNS}
        from ht_focus_threads
       order by number asc`,
   );
@@ -126,8 +130,7 @@ export async function getThread(stage: DataStage, id: string): Promise<FocusThre
     return rows[0] ? mapThread(rows[0]) : null;
   }
   const rows = await localSql<ThreadRow>(
-    `select id, number, title, branch, status, preview_url, commit_sha, files_changed,
-            has_unread_pulse, archived, last_viewed_at, created_at, updated_at
+    `select ${THREAD_COLUMNS}
        from ht_focus_threads
       where id = $1`,
     [id],

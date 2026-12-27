@@ -17,6 +17,7 @@ create table if not exists public.ht_focus_threads (
   status text not null default 'idle'
     check (status in ('idle', 'working', 'ready', 'needs_decision', 'merged')),
   preview_url text,
+  agent_url text,
   commit_sha text,
   files_changed integer,
   has_unread_pulse boolean not null default false,
@@ -28,6 +29,9 @@ create table if not exists public.ht_focus_threads (
 
 alter table public.ht_focus_threads
   add column if not exists last_viewed_at timestamptz;
+
+alter table public.ht_focus_threads
+  add column if not exists agent_url text;
 
 create index if not exists ht_focus_threads_active_number_idx
   on public.ht_focus_threads (archived, number);

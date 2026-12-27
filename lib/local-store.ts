@@ -7,6 +7,7 @@ type SeedThread = {
   branch: string;
   status: "idle" | "working" | "ready" | "needs_decision" | "merged";
   previewUrl: string | null;
+  agentUrl: string | null;
   commitSha: string | null;
   filesChanged: number | null;
   hasUnreadPulse: boolean;
@@ -32,6 +33,7 @@ const SEED_THREADS: SeedThread[] = [
     branch: "feat/landing-redesign",
     status: "ready",
     previewUrl: "https://preview.example.com/landing",
+    agentUrl: "https://cursor.com/agents",
     commitSha: "a4f82c1",
     filesChanged: 6,
     hasUnreadPulse: false,
@@ -44,6 +46,7 @@ const SEED_THREADS: SeedThread[] = [
     branch: "feat/stripe-billing",
     status: "needs_decision",
     previewUrl: null,
+    agentUrl: "https://cursor.com/agents",
     commitSha: "7b2e91d",
     filesChanged: 4,
     hasUnreadPulse: true,
@@ -56,6 +59,7 @@ const SEED_THREADS: SeedThread[] = [
     branch: "perf/mobile-tabs",
     status: "working",
     previewUrl: "https://preview.example.com/perf",
+    agentUrl: "https://cursor.com/agents",
     commitSha: "3e91a04",
     filesChanged: 5,
     hasUnreadPulse: false,
@@ -68,6 +72,7 @@ const SEED_THREADS: SeedThread[] = [
     branch: "ops/launch-checklist",
     status: "ready",
     previewUrl: "https://preview.example.com/status",
+    agentUrl: null,
     commitSha: "e91d04b",
     filesChanged: 3,
     hasUnreadPulse: true,
@@ -212,6 +217,7 @@ async function startLocal(): Promise<PGlite> {
       branch text not null default '',
       status text not null default 'idle',
       preview_url text,
+      agent_url text,
       commit_sha text,
       files_changed integer,
       has_unread_pulse boolean not null default false,
@@ -221,6 +227,7 @@ async function startLocal(): Promise<PGlite> {
       updated_at timestamptz not null default now()
     );
     alter table ht_focus_threads add column if not exists last_viewed_at timestamptz;
+    alter table ht_focus_threads add column if not exists agent_url text;
     create table if not exists ht_messages (
       id uuid primary key,
       focus_id uuid not null references ht_focus_threads(id),
@@ -246,8 +253,8 @@ async function startLocal(): Promise<PGlite> {
       ? new Date(now - t.lastViewedOffsetMins * 60_000).toISOString()
       : null;
     await db.query(
-      `insert into ht_focus_threads (id, number, title, branch, status, preview_url, commit_sha, files_changed, has_unread_pulse, last_viewed_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `insert into ht_focus_threads (id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, last_viewed_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        on conflict (id) do nothing`,
       [
         t.id,
@@ -256,12 +263,14 @@ async function startLocal(): Promise<PGlite> {
         t.branch,
         t.status,
         t.previewUrl,
+        t.agentUrl,
         t.commitSha,
         t.filesChanged,
         t.hasUnreadPulse,
         lastViewed,
       ],
     );
+    await db.query(`update ht_focus_threads set agent_url = $2 where id = $1`, [t.id, t.agentUrl]);
   }
   for (const m of SEED_MESSAGES) {
     const createdAt = new Date(now - m.offsetMins * 60_000).toISOString();

@@ -784,6 +784,14 @@ export function HyperThreadsApp() {
           <button className="archived-btn" onClick={() => setArchivedOpen(true)}>
             Archived
           </button>
+          <a
+            className="agents-link"
+            href="https://cursor.com/agents"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Agents ↗
+          </a>
         </div>
       </div>
     </div>
@@ -1233,6 +1241,17 @@ function ChatPane(props: {
             Live Preview
           </a>
         ) : null}
+        {thread.agentUrl ? (
+          <a
+            className={`agent-link${thread.status === "working" ? " working" : ""}`}
+            href={thread.agentUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {thread.status === "working" ? <span className="agent-live-dot" aria-hidden="true" /> : null}
+            Build Agent ↗
+          </a>
+        ) : null}
         <span className={`status-badge ${thread.status}`}>
           {thread.status === "working" && !props.webhookLinked ? "Saved" : STATUS_LABEL[thread.status]}
         </span>
@@ -1256,6 +1275,14 @@ function ChatPane(props: {
         <button className="archived-btn" onClick={props.onArchiveOpen}>
           Archived
         </button>
+        <a
+          className="agents-link"
+          href="https://cursor.com/agents"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Agents ↗
+        </a>
         {props.sampleData ? (
           <div className="webhook-note">
             Sample data — add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Secrets

@@ -23,6 +23,7 @@ export type FocusThread = {
   branch: string;
   status: FocusStatus;
   previewUrl: string | null;
+  agentUrl: string | null;
   commitSha: string | null;
   filesChanged: number | null;
   hasUnreadPulse: boolean;

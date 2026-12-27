@@ -265,6 +265,8 @@ button {
 .meta-chip,
 .status-badge,
 .preview-link,
+.agent-link,
+.agents-link,
 .archive-btn,
 .unread-btn,
 .archived-btn {
@@ -280,10 +282,27 @@ button {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.preview-link {
+.preview-link,
+.agent-link,
+.agents-link {
   color: var(--gold);
   text-decoration: none;
   border-color: rgba(196, 163, 90, 0.55);
+}
+
+.agent-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--sage);
+  box-shadow: 0 0 0 0 rgba(61, 107, 82, 0.55);
+  animation: breathe 1.8s ease-in-out infinite;
 }
 
 .status-badge.working {
@@ -1023,6 +1042,7 @@ button {
   .pane.collapsed.pulse-ready,
   .pane.collapsed.pulse-decision,
   .status-dot.working,
+  .agent-live-dot,
   .mobile-pill.pulse-ready,
   .mobile-pill.pulse-decision {
     animation: none;

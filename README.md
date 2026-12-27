@@ -16,6 +16,7 @@ Hyper-Threads gives each workstream its own collapsible **Focus column**:
 - **Mobile-First Compose** — Press `Enter` for new lines without accidental sends; tap the double-tap-proof Send button for instant optimistic bubbles with server-side deduplication.
 - **Screenshots & Short Videos** — Drop screenshots or short screen recordings (MP4, MOV, WebM up to 50 MB) straight into a thread via signed Supabase Storage uploads.
 - **Per-Thread Drafts & Archive** — Unsent drafts stay isolated per Focus column, and finished threads tuck neatly into the archive.
+- **Build Agent Links** — Set `agent_url` on a Focus to show a **Build Agent ↗** header pill, with a live pulsing dot while that Focus is `working`. **Agents ↗** always opens [cursor.com/agents](https://cursor.com/agents).
 
 ---
 
@@ -50,7 +51,11 @@ Hand this repository to your own Grok Bot to deploy on **Grok Build** (which aut
 ### 3. Connect your Grok Bot webhook routine
 1. Ask your Grok Bot to create a **webhook-triggered routine** (copy its webhook URL and signing secret into `HT_WEBHOOK_URL` and `HT_WEBHOOK_SIGNING_SECRET`).
 2. Whenever you send a message in any Focus column, Hyper-Threads immediately saves it to Supabase and sends a signed `POST` payload (`X-HyperThreads-Signature`) containing the thread metadata, your message, and recent context.
-3. Your Grok Bot handles the work for that Focus thread, inserts its reply into `public.ht_messages`, and sets `status = 'ready'` (or `'needs_decision'`) with `has_unread_pulse = true` on `public.ht_focus_threads`.
+3. Your Grok Bot handles the work for that Focus thread, inserts its reply into `public.ht_messages`, and sets `status = 'ready'` (or `'needs_decision'`) with `has_unread_pulse = true` on `public.ht_focus_threads`. Optionally write the latest Build run URL into `public.ht_focus_threads.agent_url` so the Focus header can show **Build Agent ↗**.
+
+### Build Agent links
+
+`public.ht_focus_threads.agent_url` is optional `text`. When it is a valid `http://` or `https://` URL, the Focus header shows a **Build Agent ↗** pill that opens that URL in a new tab. While `status = 'working'`, the pill includes a live pulsing dot. Leave `agent_url` null or empty to hide the per-Focus pill. The global **Agents ↗** link always points to `https://cursor.com/agents`.
 
 ### Bot quick replies
 
