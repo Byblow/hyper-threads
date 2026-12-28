@@ -9,7 +9,7 @@ When you ship fast with AI agents, a single chat thread quickly turns into chaos
 Hyper-Threads gives each workstream its own collapsible **Focus column**:
 - **Parallel Focus Columns** — One column stays expanded as a focused chat while the other columns sit beside it as compact strips showing live status pills (`Preview Ready`, `Needs Decision`, `Working`).
 - **Unread Pulse** — When Grok Bot finishes a task or needs your decision in another thread, that column pulses softly inward so you never lose track of what's waiting on you. Use **Mark unread** in an expanded Focus header to collapse that column into a pulsing tab and leave the workspace empty until you open a Focus again.
-- **Quick-Reply Pills** — Bot messages can attach clickable options (`quick_replies_json`) so you can answer a decision with one tap.
+- **Quick-Reply Pills** — Bot messages can attach clickable options (`quick_replies_json`) so you can answer a decision with one tap. Closed Focus spines show **Needs decision** while that latest bot prompt is unanswered, even if the thread is still `working`. When both are true, the spine keeps the amber decision label and dot and also shows the Braille working spinner.
 - **Instant Cached Tab Switching** — Every Focus thread is cached in memory and prefetched in the background for zero-lag switching on desktop and mobile.
 - **Cross-Device Last-Thread Sync** — Log in from your laptop or phone and jump straight back to the Focus thread you were viewing last.
 - **Smart Top-of-Latest-Message Scroll Lock** — Opening a thread aligns the top of the latest message into view, then holds your exact scroll position the moment you start reading.
@@ -73,6 +73,8 @@ Attach optional clickable choices to a bot message by writing `quick_replies_jso
 - `style: "primary"` renders a warm gold pill; `default` (or omitted) renders a subtle dark pill.
 - Clicking a pill sends `value` (or `label` when `value` is omitted) through the normal send-message flow, including the inbound webhook.
 - Pills are clickable only on the latest bot message in that Focus thread. After you answer, they dim so older options cannot be tapped again.
+- While that latest bot prompt is unanswered, the closed Focus spine shows **Needs decision**, even if `status` is still `working`. After you reply, the spine falls back to the thread status.
+- If the spine shows **Needs decision** and `status` is `working`, it keeps the amber decision styling and also shows the Braille working spinner.
 - Empty, null, or malformed `quick_replies_json` is ignored.
 
 ---

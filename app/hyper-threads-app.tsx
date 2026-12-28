@@ -32,9 +32,13 @@ const MENU_STATUS_LABEL: Record<FocusStatus, string> = {
   merged: "Merged",
 };
 
+function awaitsDecision(thread: FocusThread): boolean {
+  return thread.awaitingDecision || thread.status === "needs_decision";
+}
+
 function pulseClass(thread: FocusThread): string {
   if (!thread.hasUnreadPulse) return "";
-  if (thread.status === "needs_decision") return "pulse-decision";
+  if (awaitsDecision(thread)) return "pulse-decision";
   return "pulse-ready";
 }
 
@@ -43,11 +47,15 @@ function agentIsWorking(thread: FocusThread): boolean {
 }
 
 function stripStatusLabel(thread: FocusThread): string {
+  if (awaitsDecision(thread)) return "Needs decision";
   if (thread.status === "working") return thread.agentUrl ? "Agent working" : "Working";
-  if (thread.status === "needs_decision") return "Needs decision";
   if (thread.status === "ready") return "Ready";
   if (thread.status === "merged") return "Merged";
   return "Idle";
+}
+
+function stripDisplayStatus(thread: FocusThread): FocusStatus {
+  return awaitsDecision(thread) ? "needs_decision" : thread.status;
 }
 
 function AgentSpinner() {
@@ -443,8 +451,14 @@ export function HyperThreadsApp() {
     }));
     setWebhookLinked(data.webhookLinked);
     setSampleData(data.sampleData);
+    const latest = data.messages[data.messages.length - 1];
+    const awaitingDecision = Boolean(
+      latest && latest.sender === "bot" && latest.quickReplies.length > 0,
+    );
     setThreads((current) =>
-      current.map((thread) => (thread.id === data.thread.id ? data.thread : thread)),
+      current.map((thread) =>
+        thread.id === data.thread.id ? { ...data.thread, awaitingDecision } : thread,
+      ),
     );
   }, []);
 
@@ -655,6 +669,11 @@ export function HyperThreadsApp() {
       ...current,
       [focusId]: [...(current[focusId] ?? []), optimistic],
     }));
+    setThreads((current) =>
+      current.map((thread) =>
+        thread.id === focusId ? { ...thread, awaitingDecision: false } : thread,
+      ),
+    );
     if (!quickReply) {
       setDrafts((current) => {
         const next = { ...current };
@@ -941,13 +960,24 @@ export function HyperThreadsApp() {
                 >
                   <span className="strip-number">{thread.number}</span>
                   <span className="strip-title">{thread.title}</span>
-                  <span className="strip-status-block">
-                    {agentIsWorking(thread) ? (
+                  <span
+                    className={`strip-status-block${
+                      awaitsDecision(thread) && thread.status === "working" ? " dual" : ""
+                    }`}
+                  >
+                    {awaitsDecision(thread) ? (
+                      <>
+                        <span className="status-dot needs_decision" />
+                        {thread.status === "working" ? <AgentSpinner /> : null}
+                      </>
+                    ) : agentIsWorking(thread) ? (
                       <AgentSpinner />
                     ) : (
                       <span className={`status-dot ${thread.status}`} />
                     )}
-                    <span className={`strip-status ${thread.status}`}>{stripStatusLabel(thread)}</span>
+                    <span className={`strip-status ${stripDisplayStatus(thread)}`}>
+                      {stripStatusLabel(thread)}
+                    </span>
                   </span>
                 </button>
               </section>

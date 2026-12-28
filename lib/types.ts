@@ -27,6 +27,7 @@ export type FocusThread = {
   commitSha: string | null;
   filesChanged: number | null;
   hasUnreadPulse: boolean;
+  awaitingDecision: boolean;
   archived: boolean;
   lastViewedAt: string | null;
   createdAt: string;

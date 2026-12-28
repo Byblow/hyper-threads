@@ -146,6 +146,16 @@ button {
   max-height: 104px;
 }
 
+.strip-status-block.dual {
+  gap: 6px;
+  min-height: 112px;
+  max-height: 124px;
+}
+
+.strip-status-block.dual .strip-status {
+  max-height: 78px;
+}
+
 .strip-status {
   writing-mode: vertical-rl;
   transform: rotate(180deg);

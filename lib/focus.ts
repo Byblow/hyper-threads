@@ -57,6 +57,7 @@ function mapThread(row: ThreadRow): FocusThread {
     commitSha: row.commit_sha,
     filesChanged: row.files_changed == null ? null : Number(row.files_changed),
     hasUnreadPulse: Boolean(row.has_unread_pulse),
+    awaitingDecision: false,
     archived: Boolean(row.archived),
     lastViewedAt: row.last_viewed_at ? iso(row.last_viewed_at) : null,
     createdAt: iso(row.created_at),
@@ -107,19 +108,84 @@ function liveStore(stage: DataStage): boolean {
   return supabaseConfigured() && stage === "production";
 }
 
+function messageAwaitsDecision(sender: string, quickRepliesJson: unknown): boolean {
+  return sender === "bot" && parseQuickReplies(quickRepliesJson).length > 0;
+}
+
+async function awaitingDecisionByFocus(
+  stage: DataStage,
+  focusIds: string[],
+): Promise<Map<string, boolean>> {
+  const awaiting = new Map<string, boolean>();
+  if (!focusIds.length) return awaiting;
+
+  if (liveStore(stage)) {
+    const filter = focusIds.map((id) => encodeURIComponent(id)).join(",");
+    const rows = await supabaseRest<
+      Array<{ focus_id: string; sender: string; quick_replies_json?: unknown; created_at: string }>
+    >(
+      `ht_messages?focus_id=in.(${filter})&select=focus_id,sender,quick_replies_json,created_at&order=created_at.desc`,
+    );
+    for (const row of rows) {
+      if (awaiting.has(row.focus_id)) continue;
+      awaiting.set(row.focus_id, messageAwaitsDecision(row.sender, row.quick_replies_json));
+    }
+    return awaiting;
+  }
+
+  const rows = await localSql<{
+    focus_id: string;
+    sender: string;
+    quick_replies_json: unknown;
+  }>(
+    `select distinct on (focus_id) focus_id, sender, quick_replies_json
+       from ht_messages
+      where focus_id = any($1::uuid[])
+      order by focus_id, created_at desc`,
+    [focusIds],
+  );
+  for (const row of rows) {
+    awaiting.set(row.focus_id, messageAwaitsDecision(row.sender, row.quick_replies_json));
+  }
+  return awaiting;
+}
+
+async function withAwaitingDecision(
+  stage: DataStage,
+  threads: FocusThread[],
+): Promise<FocusThread[]> {
+  const awaiting = await awaitingDecisionByFocus(
+    stage,
+    threads.map((thread) => thread.id),
+  );
+  return threads.map((thread) => ({
+    ...thread,
+    awaitingDecision: awaiting.get(thread.id) ?? false,
+  }));
+}
+
+async function withThreadDecision(
+  stage: DataStage,
+  thread: FocusThread | null,
+): Promise<FocusThread | null> {
+  if (!thread) return null;
+  const [next] = await withAwaitingDecision(stage, [thread]);
+  return next ?? thread;
+}
+
 export async function listThreads(stage: DataStage): Promise<FocusThread[]> {
   if (liveStore(stage)) {
     const rows = await supabaseRest<ThreadRow[]>(
       "ht_focus_threads?select=*&order=number.asc",
     );
-    return rows.map(mapThread);
+    return withAwaitingDecision(stage, rows.map(mapThread));
   }
   const rows = await localSql<ThreadRow>(
     `select ${THREAD_COLUMNS}
        from ht_focus_threads
       order by number asc`,
   );
-  return rows.map(mapThread);
+  return withAwaitingDecision(stage, rows.map(mapThread));
 }
 
 export async function getThread(stage: DataStage, id: string): Promise<FocusThread | null> {
@@ -127,7 +193,7 @@ export async function getThread(stage: DataStage, id: string): Promise<FocusThre
     const rows = await supabaseRest<ThreadRow[]>(
       `ht_focus_threads?id=eq.${encodeURIComponent(id)}&select=*`,
     );
-    return rows[0] ? mapThread(rows[0]) : null;
+    return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
   }
   const rows = await localSql<ThreadRow>(
     `select ${THREAD_COLUMNS}
@@ -135,7 +201,7 @@ export async function getThread(stage: DataStage, id: string): Promise<FocusThre
       where id = $1`,
     [id],
   );
-  return rows[0] ? mapThread(rows[0]) : null;
+  return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
 }
 
 export async function listMessages(
@@ -237,7 +303,7 @@ export async function updateThread(
       `ht_focus_threads?id=eq.${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify(next) },
     );
-    return rows[0] ? mapThread(rows[0]) : getThread(stage, id);
+    return rows[0] ? withThreadDecision(stage, mapThread(rows[0])) : getThread(stage, id);
   }
   await localSql(
     `update ht_focus_threads
@@ -401,7 +467,7 @@ export async function markUnread(stage: DataStage, id: string): Promise<FocusThr
         }),
       },
     );
-    return rows[0] ? mapThread(rows[0]) : getThread(stage, id);
+    return rows[0] ? withThreadDecision(stage, mapThread(rows[0])) : getThread(stage, id);
   }
   await localSql(
     `update ht_focus_threads
@@ -422,7 +488,7 @@ export async function markViewed(stage: DataStage, id: string): Promise<FocusThr
       `ht_focus_threads?id=eq.${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ last_viewed_at: viewedAt }) },
     );
-    return rows[0] ? mapThread(rows[0]) : getThread(stage, id);
+    return rows[0] ? withThreadDecision(stage, mapThread(rows[0])) : getThread(stage, id);
   }
   await localSql(`update ht_focus_threads set last_viewed_at = $2 where id = $1`, [id, viewedAt]);
   return getThread(stage, id);

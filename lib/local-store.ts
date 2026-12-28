@@ -166,6 +166,10 @@ const SEED_MESSAGES: SeedMessage[] = [
     ].join("\n"),
     commitSha: "3e91a04",
     previewUrl: "https://preview.example.com/perf",
+    quickReplies: [
+      { label: "Keep going", value: "Keep going", style: "primary" },
+      { label: "Pause here", value: "Pause here", style: "default" },
+    ],
     offsetMins: 2,
   },
   {
