@@ -1079,6 +1079,7 @@ button {
   max-width: min(96vw, 1100px);
   max-height: 90dvh;
   border-radius: 12px;
+  cursor: pointer;
 }
 
 .lightbox-close {
@@ -1093,6 +1094,52 @@ button {
   color: var(--ivory);
   font-size: 1.4rem;
   line-height: 1;
+}
+
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(232, 201, 138, 0.38);
+  border-radius: 999px;
+  background: rgba(12, 20, 16, 0.48);
+  color: var(--ivory);
+  font-size: 1.7rem;
+  line-height: 1;
+  transform: translateY(-50%);
+  backdrop-filter: blur(8px);
+}
+
+.lightbox-nav.prev {
+  left: 16px;
+}
+
+.lightbox-nav.next {
+  right: 16px;
+}
+
+.lightbox-nav:hover,
+.lightbox-nav:focus-visible {
+  background: rgba(26, 46, 36, 0.72);
+  border-color: rgba(232, 201, 138, 0.62);
+  color: var(--gold);
+}
+
+.lightbox-counter {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border: 1px solid rgba(232, 201, 138, 0.32);
+  border-radius: 999px;
+  background: rgba(12, 20, 16, 0.52);
+  color: var(--ivory-dim);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  pointer-events: none;
 }
 
 .empty-state,

@@ -391,6 +391,47 @@ function inlineImageSrc(src?: string): string | undefined {
   return undefined;
 }
 
+type LightboxState = {
+  images: string[];
+  index: number;
+};
+
+function markdownInlineImages(content: string): string[] {
+  const reply = parseReplyContent(content);
+  const body = reply ? reply.body : content;
+  const images: string[] = [];
+  const pattern = /!\[[^\]]*]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(body))) {
+    const src = match[1];
+    if (!src || isVideoAttachmentUrl(src)) continue;
+    const inline = inlineImageSrc(src);
+    if (inline) images.push(inline);
+  }
+  return images;
+}
+
+function focusGalleryImages(messages: ChatMessage[]): string[] {
+  const images: string[] = [];
+  for (const message of messages) {
+    images.push(...markdownInlineImages(message.content));
+    for (const src of message.images) {
+      if (isVideoAttachmentUrl(src)) continue;
+      const inline = inlineAttachmentSrc(src);
+      if (inline) images.push(inline);
+    }
+  }
+  return images;
+}
+
+function openLightboxState(src: string, gallery: string[]): LightboxState | null {
+  const inline = inlineImageSrc(src);
+  if (!inline) return null;
+  const index = gallery.indexOf(inline);
+  if (gallery.length > 1 && index >= 0) return { images: gallery, index };
+  return { images: [inline], index: 0 };
+}
+
 export function HyperThreadsApp() {
   const [threads, setThreads] = useState<FocusThread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -406,7 +447,7 @@ export function HyperThreadsApp() {
   const [error, setError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [editing, setEditing] = useState<"title" | "branch" | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [scrollToBottomKey, setScrollToBottomKey] = useState(0);
@@ -541,11 +582,37 @@ export function HyperThreadsApp() {
   useEffect(() => {
     if (!lightbox) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLightbox(null);
+      if (event.key === "Escape") {
+        setLightbox(null);
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setLightbox((current) =>
+          current && current.index > 0 ? { ...current, index: current.index - 1 } : current,
+        );
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setLightbox((current) =>
+          current && current.index < current.images.length - 1
+            ? { ...current, index: current.index + 1 }
+            : current,
+        );
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightbox]);
+
+  const openLightbox = useCallback(
+    (src: string) => {
+      const gallery = active ? focusGalleryImages(messagesByFocus[active.id] ?? []) : [];
+      setLightbox(openLightboxState(src, gallery));
+    },
+    [active, messagesByFocus],
+  );
 
   function openFocus(thread: FocusThread) {
     setActiveId(thread.id);
@@ -890,7 +957,7 @@ export function HyperThreadsApp() {
                     return current.filter((_, i) => i !== index);
                   })
                 }
-                onLightbox={setLightbox}
+                onLightbox={openLightbox}
                 scrollToBottomKey={scrollToBottomKey}
                 replyTarget={replyTarget}
                 onReply={(message) =>
@@ -938,7 +1005,7 @@ export function HyperThreadsApp() {
                       return current.filter((_, i) => i !== index);
                     })
                   }
-                  onLightbox={setLightbox}
+                  onLightbox={openLightbox}
                   scrollToBottomKey={scrollToBottomKey}
                   replyTarget={replyTarget}
                   onReply={(message) =>
@@ -1027,7 +1094,7 @@ export function HyperThreadsApp() {
         </div>
       ) : null}
 
-      {lightbox && inlineImageSrc(lightbox) ? (
+      {lightbox ? (
         <div
           className="lightbox"
           role="dialog"
@@ -1043,12 +1110,62 @@ export function HyperThreadsApp() {
           >
             ×
           </button>
+          {lightbox.images.length > 1 && lightbox.index > 0 ? (
+            <button
+              type="button"
+              className="lightbox-nav prev"
+              aria-label="Previous image"
+              onClick={(event) => {
+                event.stopPropagation();
+                setLightbox((current) =>
+                  current && current.index > 0 ? { ...current, index: current.index - 1 } : current,
+                );
+              }}
+            >
+              ‹
+            </button>
+          ) : null}
+          {lightbox.images.length > 1 && lightbox.index < lightbox.images.length - 1 ? (
+            <button
+              type="button"
+              className="lightbox-nav next"
+              aria-label="Next image"
+              onClick={(event) => {
+                event.stopPropagation();
+                setLightbox((current) =>
+                  current && current.index < current.images.length - 1
+                    ? { ...current, index: current.index + 1 }
+                    : current,
+                );
+              }}
+            >
+              ›
+            </button>
+          ) : null}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={inlineImageSrc(lightbox)}
+            src={lightbox.images[lightbox.index]}
             alt="Full size attachment"
-            onClick={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              const goNext = event.clientX >= rect.left + rect.width / 2;
+              setLightbox((current) => {
+                if (!current) return current;
+                if (goNext) {
+                  return current.index < current.images.length - 1
+                    ? { ...current, index: current.index + 1 }
+                    : current;
+                }
+                return current.index > 0 ? { ...current, index: current.index - 1 } : current;
+              });
+            }}
           />
+          {lightbox.images.length > 1 ? (
+            <div className="lightbox-counter">
+              {lightbox.index + 1} / {lightbox.images.length}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
