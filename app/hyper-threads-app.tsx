@@ -17,6 +17,12 @@ import {
   type ReplyTarget,
 } from "@/lib/reply";
 import {
+  DELETE_FOCUS_MENU_LABEL,
+  deleteFocusActiveWarning,
+  deleteFocusConfirmText,
+  deleteFocusIsActive,
+} from "@/lib/delete-focus-ui";
+import {
   botActivitySentence,
   botPillLabel,
   spineLabel,
@@ -500,6 +506,12 @@ export function HyperThreadsApp() {
   const [sendingByFocus, setSendingByFocus] = useState<Record<string, boolean>>({});
   const sendingRef = useRef<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    thread: FocusThread;
+    messageCount: number;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [booting, setBooting] = useState(true);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -720,6 +732,61 @@ export function HyperThreadsApp() {
       openFocus(data.thread);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add a Focus column");
+    }
+  }
+
+  async function openDeleteConfirm(thread: FocusThread) {
+    setToast(null);
+    try {
+      const data = await readJson<FocusDetailResponse>(await fetch(`/api/focus/${thread.id}`));
+      setDeleteTarget({
+        thread: data.thread,
+        messageCount: data.messageCount ?? data.messages.length,
+      });
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not delete this Focus column");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting) return;
+    const target = deleteTarget.thread;
+    const neighbor =
+      active?.id === target.id
+        ? activeThreads[activeThreads.findIndex((thread) => thread.id === target.id) + 1] ??
+          activeThreads[activeThreads.findIndex((thread) => thread.id === target.id) - 1] ??
+          null
+        : null;
+    setDeleting(true);
+    try {
+      await readJson<{ deleted: boolean }>(
+        await fetch(`/api/focus/${target.id}`, { method: "DELETE" }),
+      );
+      setThreads((current) => current.filter((thread) => thread.id !== target.id));
+      setMessagesByFocus((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        writeStoredDrafts(next);
+        return next;
+      });
+      setDeleteTarget(null);
+      if (active?.id === target.id) {
+        if (neighbor) openFocus(neighbor);
+        else {
+          setActiveId(null);
+          window.localStorage.removeItem("ht-active-focus");
+          window.localStorage.setItem(EMPTY_FOCUS_STORAGE_KEY, "1");
+        }
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not delete this Focus column");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -1019,6 +1086,7 @@ export function HyperThreadsApp() {
                 onEdit={setEditing}
                 onPatch={patchActive}
                 onArchiveOpen={() => setArchivedOpen(true)}
+                onDelete={() => void openDeleteConfirm(active)}
                 onMarkUnread={() => void markActiveUnread()}
                 onSend={() => void sendMessage()}
                 onQuickReply={(value) => void sendMessage(value)}
@@ -1069,6 +1137,7 @@ export function HyperThreadsApp() {
                   onEdit={setEditing}
                   onPatch={patchActive}
                   onArchiveOpen={() => setArchivedOpen(true)}
+                  onDelete={() => void openDeleteConfirm(thread)}
                   onMarkUnread={() => void markActiveUnread()}
                   onSend={() => void sendMessage()}
                   onQuickReply={(value) => void sendMessage(value)}
@@ -1144,25 +1213,82 @@ export function HyperThreadsApp() {
                   </strong>
                   <div>{thread.branch}</div>
                 </div>
-                <button
-                  className="archive-btn"
-                  onClick={() =>
-                    void fetch(`/api/focus/${thread.id}`, {
-                      method: "PATCH",
-                      headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ archived: false }),
-                    }).then(async () => {
-                      await refreshThreads();
-                      setArchivedOpen(false);
-                      openFocus(thread);
-                    })
-                  }
-                >
-                  Restore
-                </button>
+                <div className="archived-actions">
+                  <button
+                    className="archive-btn"
+                    onClick={() =>
+                      void fetch(`/api/focus/${thread.id}`, {
+                        method: "PATCH",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({ archived: false }),
+                      }).then(async () => {
+                        await refreshThreads();
+                        setArchivedOpen(false);
+                        openFocus(thread);
+                      })
+                    }
+                  >
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    className="archive-btn danger-btn"
+                    onClick={() => void openDeleteConfirm(thread)}
+                  >
+                    {DELETE_FOCUS_MENU_LABEL}
+                  </button>
+                </div>
               </div>
             ))}
           </aside>
+        </div>
+      ) : null}
+
+      {deleteTarget ? (
+        <div
+          className="confirm-backdrop"
+          onClick={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        >
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-focus-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <p id="delete-focus-title">
+              {deleteFocusConfirmText(deleteTarget.thread, deleteTarget.messageCount)}
+            </p>
+            {deleteFocusIsActive(deleteTarget.thread, activityNow) ? (
+              <p className="confirm-warning">{deleteFocusActiveWarning()}</p>
+            ) : null}
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="archive-btn"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger-btn confirm-delete"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {toast ? (
+        <div className="toast" role="status">
+          {toast}
         </div>
       ) : null}
 
@@ -1258,6 +1384,7 @@ function ChatPane(props: {
   onEdit: (value: "title" | "branch" | null) => void;
   onPatch: (patch: Record<string, unknown>) => Promise<void>;
   onArchiveOpen: () => void;
+  onDelete: () => void;
   onMarkUnread: () => void;
   onSend: () => void;
   onQuickReply: (value: string) => void;
@@ -1602,6 +1729,17 @@ function ChatPane(props: {
                 }}
               >
                 Archived
+              </button>
+              <button
+                type="button"
+                className="header-menu-item header-menu-danger"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false);
+                  props.onDelete();
+                }}
+              >
+                {DELETE_FOCUS_MENU_LABEL}
               </button>
               <a
                 className="header-menu-item"

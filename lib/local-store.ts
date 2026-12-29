@@ -198,21 +198,39 @@ const SEED_MESSAGES: SeedMessage[] = [
 
 const cache = globalThis as unknown as { htLocal?: Promise<PGlite> };
 
-export async function localSql<T = Record<string, unknown>>(
-  text: string,
-  params: unknown[] = [],
-): Promise<T[]> {
+async function localDb(): Promise<PGlite> {
   cache.htLocal ??= startLocal().catch((error: unknown) => {
     cache.htLocal = undefined;
     throw error;
   });
-  return (await (await cache.htLocal).query<T>(text, params)).rows;
+  return cache.htLocal;
+}
+
+export async function localSql<T = Record<string, unknown>>(
+  text: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  return (await (await localDb()).query<T>(text, params)).rows;
+}
+
+export async function localTransaction(
+  statements: { text: string; params?: unknown[] }[],
+): Promise<void> {
+  const db = await localDb();
+  await db.transaction(async (tx) => {
+    for (const statement of statements) {
+      await tx.query(statement.text, statement.params ?? []);
+    }
+  });
 }
 
 async function startLocal(): Promise<PGlite> {
   const demoMode = process.env.DEMO_MODE?.trim().toLowerCase() === "true";
   const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
-  const db = new PGlite(demoMode || published || process.env.NODE_ENV === "production" ? undefined : ".pglite");
+  const dataDir = process.env.HT_PGLITE_DIR?.trim();
+  const db = new PGlite(
+    dataDir || (demoMode || published || process.env.NODE_ENV === "production" ? undefined : ".pglite"),
+  );
   await db.exec(`
     create table if not exists ht_focus_threads (
       id uuid primary key,

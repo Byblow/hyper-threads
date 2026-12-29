@@ -70,6 +70,7 @@ export type FocusListResponse = {
 export type FocusDetailResponse = {
   thread: FocusThread;
   messages: ChatMessage[];
+  messageCount: number;
   webhookLinked: boolean;
   sampleData: boolean;
 };

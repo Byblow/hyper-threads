@@ -16,6 +16,7 @@ Hyper-Threads gives each workstream its own collapsible **Focus column**:
 - **Mobile-First Compose** — Press `Enter` for new lines without accidental sends; tap the double-tap-proof Send button for instant optimistic bubbles with server-side deduplication.
 - **Screenshots & Short Videos** — Drop screenshots or short screen recordings (MP4, MOV, WebM up to 50 MB) straight into a thread via signed Supabase Storage uploads.
 - **Per-Thread Drafts & Archive** — Unsent drafts stay isolated per Focus column, and finished threads tuck neatly into the archive.
+- **Delete Focus** — Open **More options** (`⋯`) and choose **Delete focus** to remove an accidental Focus, including an archived one. The confirm dialog names the Focus and its message count, and warns if a Build or the bot is still active. Deleting removes that Focus, its messages, and its attachments. Remaining Focus numbers stay as they are, and the next new Focus continues from the highest remaining number plus one.
 - **Build Agent Links** — Set `agent_url` on a Focus to show a **Build Agent ↗** header pill, with a live pulsing dot while that Focus is `working`. Open **More options** (`⋯`) for status, commit, files changed, **Archived**, and **Agents ↗** ([cursor.com/agents](https://cursor.com/agents)). The empty workspace still shows **Archived** and **Agents ↗**.
 
 ---

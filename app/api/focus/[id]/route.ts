@@ -1,5 +1,6 @@
 import { requireViewer } from "@/lib/auth";
-import { getThread, listMessages, updateThread, usingSampleStore } from "@/lib/focus";
+import { handleDeleteFocus } from "@/lib/delete-focus";
+import { countMessages, getThread, listMessages, updateThread, usingSampleStore } from "@/lib/focus";
 import { dataStage } from "@/lib/stage";
 import { webhookLinked } from "@/lib/webhook";
 import { clipText, errorJson, isUuid, json, safeHttpUrl } from "@/lib/validate";
@@ -16,10 +17,14 @@ export async function GET(
   try {
     const thread = await getThread(stage, id);
     if (!thread) return errorJson("Focus column not found", 404);
-    const messages = await listMessages(stage, id);
+    const [messages, messageCount] = await Promise.all([
+      listMessages(stage, id),
+      countMessages(stage, id),
+    ]);
     return json({
       thread,
       messages,
+      messageCount,
       webhookLinked: webhookLinked(),
       sampleData: usingSampleStore(stage),
     });
@@ -72,4 +77,12 @@ export async function PATCH(
     const message = error instanceof Error ? error.message : "Could not update this Focus column";
     return errorJson(message, message === "Focus store is read-only" ? 503 : 502);
   }
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  return handleDeleteFocus(request, id);
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { localSql } from "./local-store";
+import { localSql, localTransaction } from "./local-store";
 import { isDemoMode, supabaseConfigured, supabaseRest } from "./supabase";
 import type { DataStage } from "./stage";
 import { parseImages, parseQuickReplies, safeHttpUrl, isFocusStatus } from "./validate";
@@ -259,6 +259,47 @@ export async function getThread(stage: DataStage, id: string): Promise<FocusThre
   }
   const rows = await selectLocalThreads(id);
   return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
+}
+
+export async function countMessages(stage: DataStage, focusId: string): Promise<number> {
+  if (liveStore(stage)) {
+    const rows = await supabaseRest<{ id: string }[]>(
+      `ht_messages?focus_id=eq.${encodeURIComponent(focusId)}&select=id`,
+    );
+    return rows.length;
+  }
+  const rows = await localSql<{ count: number | string }>(
+    `select count(*)::int as count from ht_messages where focus_id = $1`,
+    [focusId],
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
+export async function deleteFocusRows(stage: DataStage, id: string): Promise<boolean> {
+  if (!storeWritable(stage)) throw new Error("Focus store is read-only");
+  const current = await getThread(stage, id);
+  if (!current) return false;
+  if (liveStore(stage)) {
+    try {
+      await supabaseRest("rpc/ht_delete_focus", {
+        method: "POST",
+        body: JSON.stringify({ p_focus_id: id }),
+      });
+    } catch {
+      await supabaseRest(`ht_messages?focus_id=eq.${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      await supabaseRest(`ht_focus_threads?id=eq.${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    }
+    return (await getThread(stage, id)) == null;
+  }
+  await localTransaction([
+    { text: "delete from ht_messages where focus_id = $1", params: [id] },
+    { text: "delete from ht_focus_threads where id = $1", params: [id] },
+  ]);
+  return (await getThread(stage, id)) == null;
 }
 
 export async function listMessages(

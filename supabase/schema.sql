@@ -97,6 +97,23 @@ revoke all on public.ht_focus_threads from anon, authenticated;
 revoke all on public.ht_messages from anon, authenticated;
 revoke all on public.ht_bot_profile from anon, authenticated;
 
+-- Delete one Focus and its messages in a single transaction. The app calls this
+-- with the service role after it removes that Focus's ht-attachments objects.
+create or replace function public.ht_delete_focus(p_focus_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.ht_messages where focus_id = p_focus_id;
+  delete from public.ht_focus_threads where id = p_focus_id;
+end;
+$$;
+
+revoke all on function public.ht_delete_focus(uuid) from public, anon, authenticated;
+grant execute on function public.ht_delete_focus(uuid) to service_role;
+
 -- 4. Private Storage bucket for screenshots and short videos (up to 50 MB)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (

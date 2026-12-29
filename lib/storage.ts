@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   ATTACHMENT_MIME_TYPES,
@@ -275,7 +275,70 @@ export async function createSignedAttachmentUrl(
 }
 
 function localRoot(): string {
-  return path.join(process.cwd(), ".local", "ht-attachments");
+  const override = process.env.HT_ATTACHMENT_DIR?.trim();
+  return override || path.join(/* turbopackIgnore: true */ process.cwd(), ".local", "ht-attachments");
+}
+
+function focusObjectPrefix(focusId: string): string {
+  return `${focusId}/`;
+}
+
+export async function listFocusAttachmentPaths(focusId: string): Promise<string[]> {
+  if (!/^[0-9a-f-]{36}$/i.test(focusId)) throw new Error("Invalid attachment path");
+  const prefix = focusObjectPrefix(focusId);
+  const config = supabaseConfig();
+  if (!config) {
+    try {
+      const names = await readdir(path.join(/* turbopackIgnore: true */ localRoot(), focusId));
+      return names
+        .filter((name) => !name.includes("/") && !name.includes(".."))
+        .map((name) => `${prefix}${name}`)
+        .filter((objectPath) => isAttachmentPath(objectPath));
+    } catch {
+      return [];
+    }
+  }
+
+  await ensureAttachmentBucket();
+  const paths: string[] = [];
+  let offset = 0;
+  for (;;) {
+    const response = await fetch(`${config.url}/storage/v1/object/list/${ATTACHMENT_BUCKET}`, {
+      method: "POST",
+      headers: storageHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ prefix: focusId, limit: 100, offset }),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Could not list Focus attachments");
+    const rows = (await response.json()) as { name?: unknown }[];
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    for (const row of rows) {
+      if (typeof row.name !== "string" || row.name.includes("/") || row.name.includes("..")) continue;
+      const objectPath = `${prefix}${row.name}`;
+      if (isAttachmentPath(objectPath)) paths.push(objectPath);
+    }
+    if (rows.length < 100) break;
+    offset += rows.length;
+  }
+  return paths;
+}
+
+export async function deleteFocusAttachments(focusId: string): Promise<string[]> {
+  const paths = await listFocusAttachmentPaths(focusId);
+  const config = supabaseConfig();
+  if (!config) {
+    await rm(path.join(/* turbopackIgnore: true */ localRoot(), focusId), { recursive: true, force: true });
+    return paths;
+  }
+  if (!paths.length) return paths;
+  const response = await fetch(`${config.url}/storage/v1/object/${ATTACHMENT_BUCKET}`, {
+    method: "DELETE",
+    headers: storageHeaders({ "content-type": "application/json" }),
+    body: JSON.stringify({ prefixes: paths }),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("Could not delete Focus attachments");
+  return paths;
 }
 
 export async function writeLocalAttachment(objectPath: string, bytes: Buffer): Promise<void> {
