@@ -25,6 +25,8 @@ function thread(patch: Partial<FocusThread> = {}): FocusThread {
     awaitingDecision: false,
     buildRunning: false,
     buildStartedAt: null,
+    botWorkingUntil: null,
+    botWorkingNote: null,
     latestSender: "bot",
     latestMessageAt: "2026-12-29T11:59:00.000Z",
     archived: false,
@@ -68,6 +70,8 @@ describe("spine state matrix", () => {
     assert.deepEqual(spineSignals(current, NOW), {
       pendingDecision: false,
       replying: true,
+      botWorking: false,
+      botActive: true,
       buildRunning: false,
     });
     assert.equal(spineLabel(current, NOW), "Replying");
@@ -88,6 +92,8 @@ describe("spine state matrix", () => {
     assert.deepEqual(spineSignals(current, NOW), {
       pendingDecision: false,
       replying: true,
+      botWorking: false,
+      botActive: true,
       buildRunning: true,
     });
     assert.equal(spineLabel(current, NOW), "Agent working");
@@ -98,6 +104,8 @@ describe("spine state matrix", () => {
     assert.deepEqual(spineSignals(current, NOW), {
       pendingDecision: false,
       replying: false,
+      botWorking: false,
+      botActive: false,
       buildRunning: false,
     });
     assert.equal(spineLabel(current, NOW), "Ready");
@@ -111,5 +119,41 @@ describe("spine state matrix", () => {
     });
     assert.equal(spineLabel(current, NOW), "Needs decision");
     assert.equal(spineSignals(current, NOW).buildRunning, true);
+  });
+
+  it("shows bot working alone", () => {
+    const current = thread({
+      botWorkingUntil: "2026-12-29T12:10:00.000Z",
+      botWorkingNote: "Setting up Stripe webhook",
+    });
+    assert.equal(spineSignals(current, NOW).botWorking, true);
+    assert.equal(spineLabel(current, NOW), "Working");
+  });
+
+  it("keeps agent working ahead of bot working", () => {
+    const current = thread({
+      buildRunning: true,
+      botWorkingUntil: "2026-12-29T12:10:00.000Z",
+    });
+    assert.equal(spineSignals(current, NOW).botActive, true);
+    assert.equal(spineLabel(current, NOW), "Agent working");
+  });
+
+  it("keeps needs-decision ahead of bot working", () => {
+    const current = thread({
+      awaitingDecision: true,
+      botWorkingUntil: "2026-12-29T12:10:00.000Z",
+    });
+    assert.equal(spineSignals(current, NOW).botActive, true);
+    assert.equal(spineLabel(current, NOW), "Needs decision");
+  });
+
+  it("clears bot working after bot_working_until", () => {
+    const current = thread({
+      status: "ready",
+      botWorkingUntil: "2026-12-29T11:59:59.000Z",
+    });
+    assert.equal(spineSignals(current, NOW).botWorking, false);
+    assert.equal(spineLabel(current, NOW), "Ready");
   });
 });

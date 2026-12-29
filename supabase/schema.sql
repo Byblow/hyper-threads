@@ -39,6 +39,12 @@ alter table public.ht_focus_threads
 alter table public.ht_focus_threads
   add column if not exists build_started_at timestamptz;
 
+alter table public.ht_focus_threads
+  add column if not exists bot_working_until timestamptz;
+
+alter table public.ht_focus_threads
+  add column if not exists bot_working_note text;
+
 -- Bot display profile. The bot writes its own name and avatar path.
 create table if not exists public.ht_bot_profile (
   id smallint primary key default 1 check (id = 1),

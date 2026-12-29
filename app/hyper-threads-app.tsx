@@ -17,10 +17,12 @@ import {
   type ReplyTarget,
 } from "@/lib/reply";
 import {
-  isBotReplying,
+  botActivitySentence,
+  botPillLabel,
   spineLabel,
   spineSignals,
   spineStatusClass,
+  truncateLabel,
 } from "@/lib/focus-activity";
 import type {
   BotProfile,
@@ -59,11 +61,16 @@ function SpineActivity(props: { thread: FocusThread; profile: BotProfile; now: n
   return (
     <>
       {signals.pendingDecision ? <span className="status-dot needs_decision" /> : null}
-      {signals.replying ? (
+      {signals.botActive ? (
         <BotAvatar
           src={props.profile.avatarUrl}
           size={20}
-          label={`${props.profile.botName} is replying`}
+          label={botActivitySentence(
+            props.profile.botName,
+            signals.replying,
+            signals.botWorking,
+            props.thread.botWorkingNote,
+          )}
         />
       ) : null}
       {signals.buildRunning ? (
@@ -1482,24 +1489,36 @@ function ChatPane(props: {
             {thread.title}
           </button>
         )}
-        {props.editing === "branch" ? (
-          <input
-            className="branch-chip inline-edit"
-            defaultValue={thread.branch}
-            autoFocus
-            onBlur={(event) => {
-              props.onEdit(null);
-              void props.onPatch({ branch: event.target.value });
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") (event.target as HTMLInputElement).blur();
-            }}
-          />
-        ) : (
-          <button className="branch-chip" onClick={() => props.onEdit("branch")}>
-            {thread.branch}
-          </button>
-        )}
+        {spineSignals(thread, props.activityNow).botActive ? (
+          <span
+            className="bot-work-pill"
+            title={botActivitySentence(
+              props.botProfile.botName,
+              spineSignals(thread, props.activityNow).replying,
+              spineSignals(thread, props.activityNow).botWorking,
+              thread.botWorkingNote,
+            )}
+          >
+            <BotAvatar
+              src={props.botProfile.avatarUrl}
+              size={20}
+              label={botActivitySentence(
+                props.botProfile.botName,
+                spineSignals(thread, props.activityNow).replying,
+                spineSignals(thread, props.activityNow).botWorking,
+                thread.botWorkingNote,
+              )}
+            />
+            <span className="bot-work-pill-text">
+              {truncateLabel(
+                botPillLabel(
+                  spineSignals(thread, props.activityNow).botWorking,
+                  thread.botWorkingNote,
+                ),
+              )}
+            </span>
+          </span>
+        ) : null}
         {thread.previewUrl ? (
           <a className="preview-link" href={thread.previewUrl} target="_blank" rel="noopener noreferrer">
             Live Preview
@@ -1551,10 +1570,7 @@ function ChatPane(props: {
                   )}
                   <span>
                     Status:{" "}
-                    {isBotReplying(thread.latestSender, thread.latestMessageAt, props.activityNow) &&
-                    !props.webhookLinked
-                      ? "Saved"
-                      : spineLabel(thread, props.activityNow)}
+                    {spineLabel(thread, props.activityNow)}
                   </span>
                 </div>
                 {thread.commitSha ? (
@@ -1563,6 +1579,17 @@ function ChatPane(props: {
                 {thread.filesChanged != null ? (
                   <div className="header-menu-meta">{thread.filesChanged} files</div>
                 ) : null}
+                <button
+                  type="button"
+                  className="header-menu-item header-menu-branch"
+                  role="menuitem"
+                  title="Copy branch"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(thread.branch);
+                  }}
+                >
+                  Branch: {thread.branch}
+                </button>
               </div>
               <div className="header-menu-divider" />
               <button
@@ -1778,14 +1805,24 @@ function ChatPane(props: {
           </div>
           );
         })}
-        {isBotReplying(thread.latestSender, thread.latestMessageAt, props.activityNow) ? (
+        {spineSignals(thread, props.activityNow).botActive ? (
           <div className="working-pill">
             <BotAvatar
               src={props.botProfile.avatarUrl}
               size={24}
-              label={`${props.botProfile.botName} is replying`}
+              label={botActivitySentence(
+                props.botProfile.botName,
+                spineSignals(thread, props.activityNow).replying,
+                spineSignals(thread, props.activityNow).botWorking,
+                thread.botWorkingNote,
+              )}
             />
-            {`${props.botProfile.botName} is replying…`}
+            {botActivitySentence(
+              props.botProfile.botName,
+              spineSignals(thread, props.activityNow).replying,
+              spineSignals(thread, props.activityNow).botWorking,
+              thread.botWorkingNote,
+            )}
           </div>
         ) : null}
         <div data-latest-spacer="" aria-hidden="true" />

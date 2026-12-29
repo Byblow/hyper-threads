@@ -227,6 +227,8 @@ async function startLocal(): Promise<PGlite> {
       has_unread_pulse boolean not null default false,
       build_running boolean not null default false,
       build_started_at timestamptz,
+      bot_working_until timestamptz,
+      bot_working_note text,
       archived boolean not null default false,
       last_viewed_at timestamptz,
       created_at timestamptz not null default now(),
@@ -236,6 +238,8 @@ async function startLocal(): Promise<PGlite> {
     alter table ht_focus_threads add column if not exists agent_url text;
     alter table ht_focus_threads add column if not exists build_running boolean not null default false;
     alter table ht_focus_threads add column if not exists build_started_at timestamptz;
+    alter table ht_focus_threads add column if not exists bot_working_until timestamptz;
+    alter table ht_focus_threads add column if not exists bot_working_note text;
     create table if not exists ht_bot_profile (
       id smallint primary key default 1 check (id = 1),
       bot_name text,

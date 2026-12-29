@@ -30,6 +30,8 @@ export type FocusThread = {
   awaitingDecision: boolean;
   buildRunning: boolean;
   buildStartedAt: string | null;
+  botWorkingUntil: string | null;
+  botWorkingNote: string | null;
   latestSender: MessageSender | null;
   latestMessageAt: string | null;
   archived: boolean;

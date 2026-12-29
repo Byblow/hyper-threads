@@ -19,6 +19,8 @@ type ThreadRow = {
   has_unread_pulse: boolean;
   build_running?: boolean | null;
   build_started_at?: string | Date | null;
+  bot_working_until?: string | Date | null;
+  bot_working_note?: string | null;
   archived: boolean;
   last_viewed_at: string | Date | null;
   created_at: string | Date;
@@ -26,6 +28,8 @@ type ThreadRow = {
 };
 
 const THREAD_COLUMNS =
+  "id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, build_running, build_started_at, bot_working_until, bot_working_note, archived, last_viewed_at, created_at, updated_at";
+const THREAD_COLUMNS_BUILD =
   "id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, build_running, build_started_at, archived, last_viewed_at, created_at, updated_at";
 const THREAD_COLUMNS_LEGACY =
   "id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, archived, last_viewed_at, created_at, updated_at";
@@ -68,6 +72,8 @@ function mapThread(row: ThreadRow): FocusThread {
       row.build_started_at ? iso(row.build_started_at) : null,
     ),
     buildStartedAt: row.build_started_at ? iso(row.build_started_at) : null,
+    botWorkingUntil: row.bot_working_until ? iso(row.bot_working_until) : null,
+    botWorkingNote: row.bot_working_note?.trim() || null,
     latestSender: null,
     latestMessageAt: null,
     archived: Boolean(row.archived),
@@ -206,12 +212,21 @@ async function selectLocalThreads(id?: string): Promise<ThreadRow[]> {
       id ? [id] : [],
     );
   } catch {
-    return localSql<ThreadRow>(
-      id
-        ? `select ${THREAD_COLUMNS_LEGACY} from ht_focus_threads where id = $1`
-        : `select ${THREAD_COLUMNS_LEGACY} from ht_focus_threads order by number asc`,
-      id ? [id] : [],
-    );
+    try {
+      return await localSql<ThreadRow>(
+        id
+          ? `select ${THREAD_COLUMNS_BUILD} from ht_focus_threads where id = $1`
+          : `select ${THREAD_COLUMNS_BUILD} from ht_focus_threads order by number asc`,
+        id ? [id] : [],
+      );
+    } catch {
+      return localSql<ThreadRow>(
+        id
+          ? `select ${THREAD_COLUMNS_LEGACY} from ht_focus_threads where id = $1`
+          : `select ${THREAD_COLUMNS_LEGACY} from ht_focus_threads order by number asc`,
+        id ? [id] : [],
+      );
+    }
   }
 }
 
