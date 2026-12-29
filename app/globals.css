@@ -756,12 +756,70 @@ button {
 
 .working-pill {
   align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   border-radius: 999px;
   padding: 6px 12px;
   background: rgba(26, 46, 36, 0.9);
   border: 1px solid rgba(61, 107, 82, 0.6);
   color: var(--ivory-dim);
   font-size: 0.8rem;
+}
+
+.bot-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: transparent;
+}
+
+.bot-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.ht-bot-alive {
+  transform-origin: bottom center;
+  animation: ht-bot-alive 6s ease-in-out infinite;
+}
+
+@keyframes ht-bot-alive {
+  0%,
+  100% {
+    transform: perspective(60px) rotateX(0deg) rotate(0deg) translate(0, 0) scale(1);
+  }
+  12% {
+    transform: perspective(60px) rotateX(25deg) scaleY(0.9);
+  }
+  24% {
+    transform: perspective(60px) rotateX(0deg) scaleY(1);
+  }
+  36% {
+    transform: scaleX(1.08) scaleY(0.92);
+  }
+  48% {
+    transform: scaleX(0.94) scaleY(1.06);
+  }
+  60% {
+    transform: rotate(8deg) translateX(1px);
+  }
+  72% {
+    transform: rotate(-8deg) translateX(-1px);
+  }
+  82% {
+    transform: translateY(-1.5px);
+  }
+  92% {
+    transform: scale(0.97);
+  }
+}
+
+.strip-status.replying,
+.header-menu-status.replying {
+  color: #b7d7c4;
 }
 
 .quick-replies {
@@ -1268,5 +1326,19 @@ button {
 
   .agent-spinner-dot {
     opacity: 0.85;
+  }
+
+  .ht-bot-alive {
+    animation: ht-bot-breathe 3.2s ease-in-out infinite;
+  }
+}
+
+@keyframes ht-bot-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.96);
   }
 }

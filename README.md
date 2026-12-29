@@ -51,11 +51,14 @@ Hand this repository to your own Grok Bot to deploy on **Grok Build** (which aut
 ### 3. Connect your Grok Bot webhook routine
 1. Ask your Grok Bot to create a **webhook-triggered routine** (copy its webhook URL and signing secret into `HT_WEBHOOK_URL` and `HT_WEBHOOK_SIGNING_SECRET`).
 2. Whenever you send a message in any Focus column, Hyper-Threads immediately saves it to Supabase and sends a signed `POST` payload (`X-HyperThreads-Signature`) containing the thread metadata, your message, and recent context.
-3. Your Grok Bot handles the work for that Focus thread, inserts its reply into `public.ht_messages`, and sets `status = 'ready'` (or `'needs_decision'`) with `has_unread_pulse = true` on `public.ht_focus_threads`. Optionally write the latest Build run URL into `public.ht_focus_threads.agent_url` so the Focus header can show **Build Agent ↗**.
+3. Your Grok Bot handles the work for that Focus thread, inserts its reply into `public.ht_messages`, and sets `status = 'ready'` (or `'needs_decision'`) with `has_unread_pulse = true` on `public.ht_focus_threads`. Optionally write the latest Build run URL into `public.ht_focus_threads.agent_url` so the Focus header can show **Build Agent ↗**. When a Build agent starts, set `build_running = true` and `build_started_at = now()`; set `build_running = false` when that agent finishes or fails. Sending a message does not mean a Build agent is running.
+4. Your bot saves its own name and avatar: it copies its profile picture, uploads it to `ht-attachments/_bot-avatars/`, and upserts `ht_bot_profile`. Ask it to redo this whenever you change its picture.
 
 ### Build Agent links
 
-`public.ht_focus_threads.agent_url` is optional `text`. When it is a valid `http://` or `https://` URL, the Focus header shows a **Build Agent ↗** pill that opens that URL in a new tab. While `status = 'working'`, the pill includes a live pulsing dot. Leave `agent_url` null or empty to hide the per-Focus pill. Status, commit SHA, files changed, **Archived**, and the global **Agents ↗** link (`https://cursor.com/agents`) live in the header **More options** menu. When no Focus is expanded, **Archived** and **Agents ↗** stay on the empty workspace.
+`public.ht_focus_threads.agent_url` is optional `text`. When it is a valid `http://` or `https://` URL, the Focus header shows a **Build Agent ↗** pill that opens that URL in a new tab. The pill stays clickable when the Build agent is idle. The Braille spinner appears only while `build_running` is true. Leave `agent_url` null or empty to hide the per-Focus pill. Status, commit SHA, files changed, **Archived**, and the global **Agents ↗** link (`https://cursor.com/agents`) live in the header **More options** menu. When no Focus is expanded, **Archived** and **Agents ↗** stay on the empty workspace.
+
+A closed spine shows the bot avatar while the newest message is yours and less than 10 minutes old. If a Build agent is also running, the avatar sits above the Braille spinner and the label stays **Agent working**. **Needs decision** still wins the label when the newest bot message has unanswered quick replies.
 
 ### Bot quick replies
 
@@ -74,7 +77,7 @@ Attach optional clickable choices to a bot message by writing `quick_replies_jso
 - Clicking a pill sends `value` (or `label` when `value` is omitted) through the normal send-message flow, including the inbound webhook.
 - Pills are clickable only on the latest bot message in that Focus thread. After you answer, they dim so older options cannot be tapped again.
 - While that latest bot prompt is unanswered, the closed Focus spine shows **Needs decision**, even if `status` is still `working`. After you reply, the spine falls back to the thread status.
-- If the spine shows **Needs decision** and `status` is `working`, it keeps the amber decision styling and also shows the Braille working spinner.
+- If the spine shows **Needs decision** and `build_running` is true, it keeps the amber decision styling and also shows the Braille working spinner.
 - Empty, null, or malformed `quick_replies_json` is ignored.
 
 ---

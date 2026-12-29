@@ -159,7 +159,6 @@ export async function POST(
     }
 
     const updated = await updateThread(stage, id, {
-      status: "working",
       hasUnreadPulse: false,
     });
     const nextThread = updated ?? thread;

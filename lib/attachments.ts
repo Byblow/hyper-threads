@@ -47,8 +47,18 @@ const STORAGE_OBJECT_PREFIXES = [
   "/storage/v1/object/ht-attachments/",
 ];
 
+const BOT_AVATAR_PATH = /^_bot-avatars\/[A-Za-z0-9._-]+\.(png|jpg|jpeg|webp|gif|svg)$/i;
+
 export function isAttachmentPath(value: string): boolean {
   return ATTACHMENT_PATH.test(value);
+}
+
+export function isBotAvatarPath(value: string): boolean {
+  return BOT_AVATAR_PATH.test(value);
+}
+
+export function isServableObjectPath(value: string): boolean {
+  return isAttachmentPath(value) || isBotAvatarPath(value);
 }
 
 export function attachmentFileUrl(objectPath: string): string {
@@ -102,6 +112,7 @@ export function isVideoAttachmentUrl(value: string): boolean {
 
 export function mimeTypeForAttachmentUrl(value: string): string {
   const ext = extensionOf(attachmentPathFromUrl(value));
+  if (ext === "svg") return "image/svg+xml";
   if (ext === "png") return "image/png";
   if (ext === "webp") return "image/webp";
   if (ext === "gif") return "image/gif";

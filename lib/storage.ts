@@ -6,6 +6,7 @@ import {
   MAX_VIDEO_BYTES,
   attachmentFileUrl,
   isAttachmentPath,
+  isServableObjectPath,
   mimeTypeForAttachmentUrl,
 } from "./attachments";
 import { supabaseConfig } from "./supabase";
@@ -218,7 +219,7 @@ export async function serveAttachment(
   objectPath: string,
   request: Request,
 ): Promise<Response | null> {
-  if (!isAttachmentPath(objectPath)) return null;
+  if (!isServableObjectPath(objectPath)) return null;
   const config = supabaseConfig();
   if (!config) {
     const file = await readLocalAttachment(objectPath);
@@ -287,7 +288,7 @@ export async function writeLocalAttachment(objectPath: string, bytes: Buffer): P
 export async function readLocalAttachment(
   objectPath: string,
 ): Promise<{ bytes: Buffer; contentType: string } | null> {
-  if (!isAttachmentPath(objectPath)) return null;
+  if (!isServableObjectPath(objectPath)) return null;
   try {
     const bytes = await readFile(path.join(localRoot(), objectPath));
     return { bytes, contentType: mimeTypeForAttachmentUrl(objectPath) };

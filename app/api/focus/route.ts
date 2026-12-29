@@ -1,4 +1,5 @@
 import { requireViewer } from "@/lib/auth";
+import { readBotProfile } from "@/lib/bot-profile";
 import { createThread, listThreads, usingSampleStore } from "@/lib/focus";
 import { dataStage } from "@/lib/stage";
 import { webhookLinked } from "@/lib/webhook";
@@ -9,11 +10,12 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
   const stage = dataStage(identity.stage);
   try {
-    const threads = await listThreads(stage);
+    const [threads, botProfile] = await Promise.all([listThreads(stage), readBotProfile(stage)]);
     return json({
       threads,
       webhookLinked: webhookLinked(),
       sampleData: usingSampleStore(stage),
+      botProfile,
     });
   } catch {
     return errorJson("Could not load Focus columns", 502);

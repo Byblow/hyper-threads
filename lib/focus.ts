@@ -3,6 +3,7 @@ import { localSql } from "./local-store";
 import { isDemoMode, supabaseConfigured, supabaseRest } from "./supabase";
 import type { DataStage } from "./stage";
 import { parseImages, parseQuickReplies, safeHttpUrl, isFocusStatus } from "./validate";
+import { effectiveBuildRunning } from "./focus-activity";
 import type { ChatMessage, FocusStatus, FocusThread, MessageSender, QuickReply } from "./types";
 
 type ThreadRow = {
@@ -16,6 +17,8 @@ type ThreadRow = {
   commit_sha: string | null;
   files_changed: number | null;
   has_unread_pulse: boolean;
+  build_running?: boolean | null;
+  build_started_at?: string | Date | null;
   archived: boolean;
   last_viewed_at: string | Date | null;
   created_at: string | Date;
@@ -23,6 +26,8 @@ type ThreadRow = {
 };
 
 const THREAD_COLUMNS =
+  "id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, build_running, build_started_at, archived, last_viewed_at, created_at, updated_at";
+const THREAD_COLUMNS_LEGACY =
   "id, number, title, branch, status, preview_url, agent_url, commit_sha, files_changed, has_unread_pulse, archived, last_viewed_at, created_at, updated_at";
 
 type MessageRow = {
@@ -58,6 +63,13 @@ function mapThread(row: ThreadRow): FocusThread {
     filesChanged: row.files_changed == null ? null : Number(row.files_changed),
     hasUnreadPulse: Boolean(row.has_unread_pulse),
     awaitingDecision: false,
+    buildRunning: effectiveBuildRunning(
+      row.build_running === true,
+      row.build_started_at ? iso(row.build_started_at) : null,
+    ),
+    buildStartedAt: row.build_started_at ? iso(row.build_started_at) : null,
+    latestSender: null,
+    latestMessageAt: null,
     archived: Boolean(row.archived),
     lastViewedAt: row.last_viewed_at ? iso(row.last_viewed_at) : null,
     createdAt: iso(row.created_at),
@@ -112,12 +124,32 @@ function messageAwaitsDecision(sender: string, quickRepliesJson: unknown): boole
   return sender === "bot" && parseQuickReplies(quickRepliesJson).length > 0;
 }
 
+type LatestActivity = {
+  awaitingDecision: boolean;
+  latestSender: MessageSender | null;
+  latestMessageAt: string | null;
+};
+
 async function awaitingDecisionByFocus(
   stage: DataStage,
   focusIds: string[],
-): Promise<Map<string, boolean>> {
-  const awaiting = new Map<string, boolean>();
+): Promise<Map<string, LatestActivity>> {
+  const awaiting = new Map<string, LatestActivity>();
   if (!focusIds.length) return awaiting;
+
+  const remember = (row: {
+    focus_id: string;
+    sender: string;
+    quick_replies_json?: unknown;
+    created_at?: string | Date;
+  }) => {
+    if (awaiting.has(row.focus_id)) return;
+    awaiting.set(row.focus_id, {
+      awaitingDecision: messageAwaitsDecision(row.sender, row.quick_replies_json),
+      latestSender: row.sender === "user" ? "user" : "bot",
+      latestMessageAt: row.created_at ? iso(row.created_at) : null,
+    });
+  };
 
   if (liveStore(stage)) {
     const filter = focusIds.map((id) => encodeURIComponent(id)).join(",");
@@ -126,10 +158,7 @@ async function awaitingDecisionByFocus(
     >(
       `ht_messages?focus_id=in.(${filter})&select=focus_id,sender,quick_replies_json,created_at&order=created_at.desc`,
     );
-    for (const row of rows) {
-      if (awaiting.has(row.focus_id)) continue;
-      awaiting.set(row.focus_id, messageAwaitsDecision(row.sender, row.quick_replies_json));
-    }
+    for (const row of rows) remember(row);
     return awaiting;
   }
 
@@ -137,16 +166,15 @@ async function awaitingDecisionByFocus(
     focus_id: string;
     sender: string;
     quick_replies_json: unknown;
+    created_at: string | Date;
   }>(
-    `select distinct on (focus_id) focus_id, sender, quick_replies_json
+    `select distinct on (focus_id) focus_id, sender, quick_replies_json, created_at
        from ht_messages
       where focus_id = any($1::uuid[])
       order by focus_id, created_at desc`,
     [focusIds],
   );
-  for (const row of rows) {
-    awaiting.set(row.focus_id, messageAwaitsDecision(row.sender, row.quick_replies_json));
-  }
+  for (const row of rows) remember(row);
   return awaiting;
 }
 
@@ -158,10 +186,33 @@ async function withAwaitingDecision(
     stage,
     threads.map((thread) => thread.id),
   );
-  return threads.map((thread) => ({
-    ...thread,
-    awaitingDecision: awaiting.get(thread.id) ?? false,
-  }));
+  return threads.map((thread) => {
+    const activity = awaiting.get(thread.id);
+    return {
+      ...thread,
+      awaitingDecision: activity?.awaitingDecision ?? false,
+      latestSender: activity?.latestSender ?? null,
+      latestMessageAt: activity?.latestMessageAt ?? null,
+    };
+  });
+}
+
+async function selectLocalThreads(id?: string): Promise<ThreadRow[]> {
+  try {
+    return await localSql<ThreadRow>(
+      id
+        ? `select ${THREAD_COLUMNS} from ht_focus_threads where id = $1`
+        : `select ${THREAD_COLUMNS} from ht_focus_threads order by number asc`,
+      id ? [id] : [],
+    );
+  } catch {
+    return localSql<ThreadRow>(
+      id
+        ? `select ${THREAD_COLUMNS_LEGACY} from ht_focus_threads where id = $1`
+        : `select ${THREAD_COLUMNS_LEGACY} from ht_focus_threads order by number asc`,
+      id ? [id] : [],
+    );
+  }
 }
 
 async function withThreadDecision(
@@ -180,11 +231,7 @@ export async function listThreads(stage: DataStage): Promise<FocusThread[]> {
     );
     return withAwaitingDecision(stage, rows.map(mapThread));
   }
-  const rows = await localSql<ThreadRow>(
-    `select ${THREAD_COLUMNS}
-       from ht_focus_threads
-      order by number asc`,
-  );
+  const rows = await selectLocalThreads();
   return withAwaitingDecision(stage, rows.map(mapThread));
 }
 
@@ -195,12 +242,7 @@ export async function getThread(stage: DataStage, id: string): Promise<FocusThre
     );
     return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
   }
-  const rows = await localSql<ThreadRow>(
-    `select ${THREAD_COLUMNS}
-       from ht_focus_threads
-      where id = $1`,
-    [id],
-  );
+  const rows = await selectLocalThreads(id);
   return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
 }
 

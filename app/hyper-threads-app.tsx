@@ -16,21 +16,19 @@ import {
   replySnippet,
   type ReplyTarget,
 } from "@/lib/reply";
+import {
+  isBotReplying,
+  spineLabel,
+  spineSignals,
+  spineStatusClass,
+} from "@/lib/focus-activity";
 import type {
+  BotProfile,
   ChatMessage,
   FocusDetailResponse,
   FocusListResponse,
-  FocusStatus,
   FocusThread,
 } from "@/lib/types";
-
-const MENU_STATUS_LABEL: Record<FocusStatus, string> = {
-  idle: "Idle",
-  working: "Working",
-  ready: "Ready",
-  needs_decision: "Needs Decision",
-  merged: "Merged",
-};
 
 function awaitsDecision(thread: FocusThread): boolean {
   return thread.awaitingDecision || thread.status === "needs_decision";
@@ -42,20 +40,39 @@ function pulseClass(thread: FocusThread): string {
   return "pulse-ready";
 }
 
-function agentIsWorking(thread: FocusThread): boolean {
-  return thread.status === "working" && Boolean(thread.agentUrl);
+function BotAvatar(props: { src: string; size: number; label: string }) {
+  return (
+    <span
+      className="ht-bot-alive bot-avatar"
+      style={{ width: props.size, height: props.size }}
+      title={props.label}
+      aria-label={props.label}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={props.src} alt="" />
+    </span>
+  );
 }
 
-function stripStatusLabel(thread: FocusThread): string {
-  if (awaitsDecision(thread)) return "Needs decision";
-  if (thread.status === "working") return thread.agentUrl ? "Agent working" : "Working";
-  if (thread.status === "ready") return "Ready";
-  if (thread.status === "merged") return "Merged";
-  return "Idle";
-}
-
-function stripDisplayStatus(thread: FocusThread): FocusStatus {
-  return awaitsDecision(thread) ? "needs_decision" : thread.status;
+function SpineActivity(props: { thread: FocusThread; profile: BotProfile; now: number }) {
+  const signals = spineSignals(props.thread, props.now);
+  return (
+    <>
+      {signals.pendingDecision ? <span className="status-dot needs_decision" /> : null}
+      {signals.replying ? (
+        <BotAvatar
+          src={props.profile.avatarUrl}
+          size={20}
+          label={`${props.profile.botName} is replying`}
+        />
+      ) : null}
+      {signals.buildRunning ? (
+        <span title="Build agent running" aria-label="Build agent running">
+          <AgentSpinner />
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 function AgentSpinner() {
@@ -368,6 +385,26 @@ function messageClockServerSnapshot() {
   return 0;
 }
 
+let activityClock = 0;
+
+function subscribeActivityClock(onStoreChange: () => void) {
+  activityClock = Date.now();
+  const timer = window.setInterval(() => {
+    activityClock = Date.now();
+    onStoreChange();
+  }, 30_000);
+  onStoreChange();
+  return () => window.clearInterval(timer);
+}
+
+function activityClockSnapshot() {
+  return activityClock;
+}
+
+function activityClockServerSnapshot() {
+  return 0;
+}
+
 function inlineAttachmentSrc(src?: string): string | undefined {
   return inlineImageSrc(src);
 }
@@ -438,6 +475,17 @@ export function HyperThreadsApp() {
   const [messagesByFocus, setMessagesByFocus] = useState<Record<string, ChatMessage[]>>({});
   const [webhookLinked, setWebhookLinked] = useState(true);
   const [sampleData, setSampleData] = useState(false);
+  const [botProfile, setBotProfile] = useState<BotProfile>({
+    botName: "Grok Bot",
+    avatarUrl: "/bot-avatar-default.svg",
+    updatedAt: null,
+  });
+  const botProfileReadAt = useRef(0);
+  const activityNow = useSyncExternalStore(
+    subscribeActivityClock,
+    activityClockSnapshot,
+    activityClockServerSnapshot,
+  );
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
     typeof window === "undefined" ? {} : readStoredDrafts(),
   );
@@ -478,6 +526,10 @@ export function HyperThreadsApp() {
     setThreads(data.threads);
     setWebhookLinked(data.webhookLinked);
     setSampleData(data.sampleData);
+    if (data.botProfile && (botProfileReadAt.current === 0 || Date.now() - botProfileReadAt.current >= 60_000)) {
+      botProfileReadAt.current = Date.now();
+      setBotProfile(data.botProfile);
+    }
     return data.threads;
   }, []);
 
@@ -498,7 +550,14 @@ export function HyperThreadsApp() {
     );
     setThreads((current) =>
       current.map((thread) =>
-        thread.id === data.thread.id ? { ...data.thread, awaitingDecision } : thread,
+        thread.id === data.thread.id
+          ? {
+              ...data.thread,
+              awaitingDecision,
+              latestSender: latest?.sender ?? data.thread.latestSender,
+              latestMessageAt: latest?.createdAt ?? data.thread.latestMessageAt,
+            }
+          : thread,
       ),
     );
   }, []);
@@ -738,7 +797,14 @@ export function HyperThreadsApp() {
     }));
     setThreads((current) =>
       current.map((thread) =>
-        thread.id === focusId ? { ...thread, awaitingDecision: false } : thread,
+        thread.id === focusId
+          ? {
+              ...thread,
+              awaitingDecision: false,
+              latestSender: "user",
+              latestMessageAt: new Date().toISOString(),
+            }
+          : thread,
       ),
     );
     if (!quickReply) {
@@ -960,6 +1026,8 @@ export function HyperThreadsApp() {
                 onLightbox={openLightbox}
                 scrollToBottomKey={scrollToBottomKey}
                 replyTarget={replyTarget}
+                botProfile={botProfile}
+                activityNow={activityNow}
                 onReply={(message) =>
                   setReplyTarget({
                     id: message.id,
@@ -1008,6 +1076,8 @@ export function HyperThreadsApp() {
                   onLightbox={openLightbox}
                   scrollToBottomKey={scrollToBottomKey}
                   replyTarget={replyTarget}
+                  botProfile={botProfile}
+                  activityNow={activityNow}
                   onReply={(message) =>
                     setReplyTarget({
                       id: message.id,
@@ -1029,21 +1099,16 @@ export function HyperThreadsApp() {
                   <span className="strip-title">{thread.title}</span>
                   <span
                     className={`strip-status-block${
-                      awaitsDecision(thread) && thread.status === "working" ? " dual" : ""
+                      spineSignals(thread, activityNow).buildRunning &&
+                      (spineSignals(thread, activityNow).pendingDecision ||
+                        spineSignals(thread, activityNow).replying)
+                        ? " dual"
+                        : ""
                     }`}
                   >
-                    {awaitsDecision(thread) ? (
-                      <>
-                        <span className="status-dot needs_decision" />
-                        {thread.status === "working" ? <AgentSpinner /> : null}
-                      </>
-                    ) : agentIsWorking(thread) ? (
-                      <AgentSpinner />
-                    ) : (
-                      <span className={`status-dot ${thread.status}`} />
-                    )}
-                    <span className={`strip-status ${stripDisplayStatus(thread)}`}>
-                      {stripStatusLabel(thread)}
+                    <SpineActivity thread={thread} profile={botProfile} now={activityNow} />
+                    <span className={`strip-status ${spineStatusClass(thread, activityNow)}`}>
+                      {spineLabel(thread, activityNow)}
                     </span>
                   </span>
                 </button>
@@ -1194,6 +1259,8 @@ function ChatPane(props: {
   onLightbox: (src: string) => void;
   scrollToBottomKey: number;
   replyTarget: ReplyTarget | null;
+  botProfile: BotProfile;
+  activityNow: number;
   onReply: (message: ChatMessage) => void;
   onCancelReply: () => void;
 }) {
@@ -1440,12 +1507,12 @@ function ChatPane(props: {
         ) : null}
         {thread.agentUrl ? (
           <a
-            className={`agent-link${thread.status === "working" ? " working" : ""}`}
+            className={`agent-link${thread.buildRunning ? " working" : ""}`}
             href={thread.agentUrl}
             target="_blank"
             rel="noopener noreferrer"
           >
-            {thread.status === "working" ? <AgentSpinner /> : null}
+            {thread.buildRunning ? <AgentSpinner /> : null}
             Build Agent ↗
           </a>
         ) : null}
@@ -1476,17 +1543,18 @@ function ChatPane(props: {
           {moreOpen ? (
             <div className="header-menu" role="menu">
               <div className="header-menu-info">
-                <div className={`header-menu-status ${thread.status}`}>
-                  {agentIsWorking(thread) ? (
+                <div className={`header-menu-status ${spineStatusClass(thread, props.activityNow)}`}>
+                  {thread.buildRunning ? (
                     <AgentSpinner />
                   ) : (
-                    <span className={`status-dot ${thread.status}`} />
+                    <span className={`status-dot ${spineStatusClass(thread, props.activityNow)}`} />
                   )}
                   <span>
                     Status:{" "}
-                    {thread.status === "working" && !props.webhookLinked
+                    {isBotReplying(thread.latestSender, thread.latestMessageAt, props.activityNow) &&
+                    !props.webhookLinked
                       ? "Saved"
-                      : MENU_STATUS_LABEL[thread.status]}
+                      : spineLabel(thread, props.activityNow)}
                   </span>
                 </div>
                 {thread.commitSha ? (
@@ -1710,11 +1778,14 @@ function ChatPane(props: {
           </div>
           );
         })}
-        {thread.status === "working" ? (
+        {isBotReplying(thread.latestSender, thread.latestMessageAt, props.activityNow) ? (
           <div className="working-pill">
-            {props.webhookLinked || props.sampleData
-              ? "Grok Bot is working…"
-              : "Note saved. Link HT_WEBHOOK_URL and HT_WEBHOOK_SIGNING_SECRET so Grok Bot can reply."}
+            <BotAvatar
+              src={props.botProfile.avatarUrl}
+              size={24}
+              label={`${props.botProfile.botName} is replying`}
+            />
+            {`${props.botProfile.botName} is replying…`}
           </div>
         ) : null}
         <div data-latest-spacer="" aria-hidden="true" />

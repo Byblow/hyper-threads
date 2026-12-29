@@ -33,6 +33,20 @@ alter table public.ht_focus_threads
 alter table public.ht_focus_threads
   add column if not exists agent_url text;
 
+alter table public.ht_focus_threads
+  add column if not exists build_running boolean not null default false;
+
+alter table public.ht_focus_threads
+  add column if not exists build_started_at timestamptz;
+
+-- Bot display profile. The bot writes its own name and avatar path.
+create table if not exists public.ht_bot_profile (
+  id smallint primary key default 1 check (id = 1),
+  bot_name text,
+  avatar_path text,
+  updated_at timestamptz default now()
+);
+
 create index if not exists ht_focus_threads_active_number_idx
   on public.ht_focus_threads (archived, number);
 
@@ -71,9 +85,11 @@ create unique index if not exists ht_messages_client_message_id_uidx
 -- 3. Lock down public API access (service_role only)
 alter table public.ht_focus_threads enable row level security;
 alter table public.ht_messages enable row level security;
+alter table public.ht_bot_profile enable row level security;
 
 revoke all on public.ht_focus_threads from anon, authenticated;
 revoke all on public.ht_messages from anon, authenticated;
+revoke all on public.ht_bot_profile from anon, authenticated;
 
 -- 4. Private Storage bucket for screenshots and short videos (up to 50 MB)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

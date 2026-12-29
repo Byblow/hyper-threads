@@ -28,6 +28,10 @@ export type FocusThread = {
   filesChanged: number | null;
   hasUnreadPulse: boolean;
   awaitingDecision: boolean;
+  buildRunning: boolean;
+  buildStartedAt: string | null;
+  latestSender: MessageSender | null;
+  latestMessageAt: string | null;
   archived: boolean;
   lastViewedAt: string | null;
   createdAt: string;
@@ -48,10 +52,17 @@ export type ChatMessage = {
   quickReplies: QuickReply[];
 };
 
+export type BotProfile = {
+  botName: string;
+  avatarUrl: string;
+  updatedAt: string | null;
+};
+
 export type FocusListResponse = {
   threads: FocusThread[];
   webhookLinked: boolean;
   sampleData: boolean;
+  botProfile: BotProfile;
 };
 
 export type FocusDetailResponse = {
