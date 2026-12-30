@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   formatEdmontonTime,
+  isTrackingUpdatedColumn,
   parseTrackingColumns,
   parseTrackingRows,
   trackingColumnWidth,
   trackingHasUnseenUpdate,
+  trackingRowUpdatedAt,
   trackingStatusLabel,
 } from "./tracking.ts";
 
@@ -81,9 +83,18 @@ describe("tracking pulse", () => {
 
 describe("Edmonton time", () => {
   it("formats the updated time in America/Edmonton", () => {
-    const label = formatEdmontonTime("2026-12-30T19:30:00.000Z");
-    assert.match(label, /Dec/);
-    assert.match(label, /30/);
-    assert.match(label, /2026/);
+    assert.equal(
+      formatEdmontonTime("2026-12-30T19:43:00.000Z"),
+      "30 Dec 2026, 1:43 p.m. MDT",
+    );
+  });
+
+  it("uses the row time and falls back to the table time", () => {
+    assert.equal(isTrackingUpdatedColumn({ key: "updated", label: "Updated" }), true);
+    assert.equal(
+      trackingRowUpdatedAt("2026-12-30T19:43:00.000Z", "2026-12-30T18:00:00.000Z"),
+      "2026-12-30T19:43:00.000Z",
+    );
+    assert.equal(trackingRowUpdatedAt(null, "2026-12-30T18:00:00.000Z"), "2026-12-30T18:00:00.000Z");
   });
 });

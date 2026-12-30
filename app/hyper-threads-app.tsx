@@ -33,7 +33,9 @@ import {
 import {
   formatEdmontonTime,
   isTrackingNumberColumn,
+  isTrackingUpdatedColumn,
   trackingColumnWidth,
+  trackingRowUpdatedAt,
   trackingHasUnseenUpdate,
   trackingStatusLabel,
   type TrackingTable,
@@ -1850,7 +1852,11 @@ function ChatPane(props: {
                         </td>
                         {trackingTable.columns.map((column) => (
                           <td key={column.key}>
-                            <span className="tracking-cell">{row.cells[column.key] ?? ""}</span>
+                            <span className="tracking-cell">
+                              {isTrackingUpdatedColumn(column)
+                                ? formatEdmontonTime(trackingRowUpdatedAt(row.updatedAt, trackingTable.updatedAt))
+                                : (row.cells[column.key] ?? "")}
+                            </span>
                           </td>
                         ))}
                       </tr>
@@ -1881,7 +1887,11 @@ function ChatPane(props: {
                           .map((column) => (
                             <div key={column.key} className="tracking-card-field">
                               <span>{column.label}</span>
-                              <strong>{row.cells[column.key] ?? ""}</strong>
+                              <strong>
+                                {isTrackingUpdatedColumn(column)
+                                  ? formatEdmontonTime(trackingRowUpdatedAt(row.updatedAt, trackingTable.updatedAt))
+                                  : (row.cells[column.key] ?? "")}
+                              </strong>
                             </div>
                           ))}
                       </article>

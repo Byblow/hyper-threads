@@ -139,18 +139,36 @@ export function trackingColumnWidth(
   return `calc((100% - ${reserved}px - ${shortCount * 12}%) * ${(weight / total).toFixed(4)})`;
 }
 
+export function isTrackingUpdatedColumn(column: Pick<TrackingColumn, "key" | "label">): boolean {
+  const key = column.key.trim().toLowerCase();
+  const label = column.label.trim().toLowerCase();
+  return key === "updated" || key === "updated_at" || label === "updated";
+}
+
+export function trackingRowUpdatedAt(
+  rowUpdatedAt: string | null | undefined,
+  tableUpdatedAt: string,
+): string {
+  return rowUpdatedAt?.trim() || tableUpdatedAt;
+}
+
 export function formatEdmontonTime(value: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return "";
-  return new Intl.DateTimeFormat("en-CA", {
+  const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Edmonton",
-    month: "short",
     day: "numeric",
+    month: "short",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
     timeZoneName: "short",
-  }).format(date);
+  }).formatToParts(date);
+  const read = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  const dayPeriod = read("dayPeriod").toLowerCase().replace("am", "a.m.").replace("pm", "p.m.");
+  return `${read("day")} ${read("month")} ${read("year")}, ${read("hour")}:${read("minute")} ${dayPeriod} ${read("timeZoneName")}`.trim();
 }
 
 function asArray(value: unknown): unknown[] {
