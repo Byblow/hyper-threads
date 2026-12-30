@@ -281,6 +281,15 @@ async function startLocal(): Promise<PGlite> {
     create unique index if not exists ht_messages_client_message_id_uidx
       on ht_messages (client_message_id)
       where client_message_id is not null;
+    create table if not exists ht_focus_tracking (
+      focus_id uuid primary key references ht_focus_threads(id) on delete cascade,
+      title text,
+      columns_json jsonb not null default '[]'::jsonb,
+      rows_json jsonb not null default '[]'::jsonb,
+      updated_at timestamptz not null default now(),
+      seen_at timestamptz,
+      created_at timestamptz not null default now()
+    );
   `);
 
   const now = Date.now();
@@ -333,5 +342,48 @@ async function startLocal(): Promise<PGlite> {
       ]);
     }
   }
+  await db.query(
+    `insert into ht_focus_tracking (focus_id, title, columns_json, rows_json, updated_at, seen_at)
+     values ($1, $2, $3::jsonb, $4::jsonb, now(), null)
+     on conflict (focus_id) do nothing`,
+    [
+      "11111111-1111-4111-8111-111111111101",
+      "Landing Page Redesign",
+      JSON.stringify([
+        { key: "item", label: "Item", width: 180 },
+        { key: "owner", label: "Owner", width: 120 },
+      ]),
+      JSON.stringify([
+        {
+          id: "row-hero",
+          cells: { item: "Hero copy", owner: "You" },
+          status: "in_flight",
+          message_id: "21111111-1111-4111-8111-111111111101",
+          updated_at: new Date().toISOString(),
+        },
+        {
+          id: "row-nav",
+          cells: { item: "Nav links", owner: "Bot" },
+          status: "done",
+          message_id: null,
+          updated_at: new Date().toISOString(),
+        },
+        {
+          id: "row-footer",
+          cells: { item: "Footer", owner: "You" },
+          status: "not_started",
+          message_id: null,
+          updated_at: new Date().toISOString(),
+        },
+        {
+          id: "row-later",
+          cells: { item: "Later pass", owner: "Bot" },
+          status: "parked",
+          message_id: null,
+          updated_at: new Date().toISOString(),
+        },
+      ]),
+    ],
+  );
   return db;
 }

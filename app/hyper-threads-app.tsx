@@ -30,6 +30,12 @@ import {
   spineStatusClass,
   truncateLabel,
 } from "@/lib/focus-activity";
+import {
+  formatEdmontonTime,
+  trackingHasUnseenUpdate,
+  trackingStatusLabel,
+  type TrackingTable,
+} from "@/lib/tracking";
 import type {
   BotProfile,
   ChatMessage,
@@ -85,6 +91,19 @@ function SpineActivity(props: { thread: FocusThread; profile: BotProfile; now: n
         </span>
       ) : null}
     </>
+  );
+}
+
+function TrackingTableIcon() {
+  return (
+    <svg className="tracking-icon" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+      <rect x="1" y="1.5" width="3.4" height="4.6" rx="0.6" />
+      <rect x="5.3" y="1.5" width="3.4" height="4.6" rx="0.6" />
+      <rect x="9.6" y="1.5" width="3.4" height="4.6" rx="0.6" />
+      <rect x="1" y="7.9" width="3.4" height="4.6" rx="0.6" />
+      <rect x="5.3" y="7.9" width="3.4" height="4.6" rx="0.6" />
+      <rect x="9.6" y="7.9" width="3.4" height="4.6" rx="0.6" />
+    </svg>
   );
 }
 
@@ -1087,6 +1106,10 @@ export function HyperThreadsApp() {
                 onPatch={patchActive}
                 onArchiveOpen={() => setArchivedOpen(true)}
                 onDelete={() => void openDeleteConfirm(active)}
+                onTrackingChanged={() => {
+                  void loadFocus(active.id).catch(() => undefined);
+                  void refreshThreads().catch(() => undefined);
+                }}
                 onMarkUnread={() => void markActiveUnread()}
                 onSend={() => void sendMessage()}
                 onQuickReply={(value) => void sendMessage(value)}
@@ -1138,6 +1161,10 @@ export function HyperThreadsApp() {
                   onPatch={patchActive}
                   onArchiveOpen={() => setArchivedOpen(true)}
                   onDelete={() => void openDeleteConfirm(thread)}
+                  onTrackingChanged={() => {
+                    void loadFocus(thread.id).catch(() => undefined);
+                    void refreshThreads().catch(() => undefined);
+                  }}
                   onMarkUnread={() => void markActiveUnread()}
                   onSend={() => void sendMessage()}
                   onQuickReply={(value) => void sendMessage(value)}
@@ -1385,6 +1412,7 @@ function ChatPane(props: {
   onPatch: (patch: Record<string, unknown>) => Promise<void>;
   onArchiveOpen: () => void;
   onDelete: () => void;
+  onTrackingChanged: () => void;
   onMarkUnread: () => void;
   onSend: () => void;
   onQuickReply: (value: string) => void;
@@ -1411,6 +1439,11 @@ function ChatPane(props: {
   const lastScrollKey = useRef(props.scrollToBottomKey);
   const [showJump, setShowJump] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [trackingOpen, setTrackingOpen] = useState(false);
+  const [trackingTable, setTrackingTable] = useState<TrackingTable | null>(null);
+  const [trackingPending, setTrackingPending] = useState(false);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const trackingWrapRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const clockMinute = useSyncExternalStore(
     subscribeMessageClock,
@@ -1582,6 +1615,59 @@ function ChatPane(props: {
   function jumpToMessage(id: string) {
     const node = listRef.current?.querySelector(`[data-message-id="${id}"]`);
     node?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightId(id);
+    window.setTimeout(() => {
+      setHighlightId((current) => (current === id ? null : current));
+    }, 1600);
+  }
+
+  useEffect(() => {
+    if (!trackingOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!trackingWrapRef.current?.contains(event.target as Node)) setTrackingOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setTrackingOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [trackingOpen]);
+
+  async function openTrackingTable() {
+    const data = await readJson<{ table: TrackingTable | null }>(
+      await fetch(`/api/focus/${thread.id}/tracking`),
+    );
+    if (!data.table) return;
+    setTrackingTable(data.table);
+    setTrackingOpen(true);
+    const seen = await readJson<{ table: TrackingTable }>(
+      await fetch(`/api/focus/${thread.id}/tracking`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ seen: true }),
+      }),
+    );
+    setTrackingTable(seen.table);
+    props.onTrackingChanged();
+  }
+
+  async function requestTrackingTable() {
+    if (trackingPending) return;
+    setTrackingPending(true);
+    try {
+      await readJson<{ pending?: boolean }>(
+        await fetch(`/api/focus/${thread.id}/tracking`, { method: "POST" }),
+      );
+      props.onTrackingChanged();
+    } catch {
+      setTrackingPending(false);
+    }
   }
 
   return (
@@ -1662,6 +1748,80 @@ function ChatPane(props: {
             Build Agent ↗
           </a>
         ) : null}
+        <div className="tracking-wrap" ref={trackingWrapRef}>
+          {thread.tracking ? (
+            <button
+              type="button"
+              className={`tracking-btn${trackingHasUnseenUpdate(thread.tracking.updatedAt, thread.tracking.seenAt) ? " pulse-ready" : ""}`}
+              aria-expanded={trackingOpen}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (trackingOpen) {
+                  setTrackingOpen(false);
+                  return;
+                }
+                void openTrackingTable().catch(() => undefined);
+              }}
+            >
+              <TrackingTableIcon />
+              Tracking table
+              <span aria-hidden="true">{trackingOpen ? "▴" : "▾"}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="tracking-btn"
+              disabled={(trackingPending && !thread.tracking) || thread.archived}
+              onClick={() => void requestTrackingTable()}
+            >
+              <TrackingTableIcon />
+              {trackingPending && !thread.tracking ? "Creating tracking table…" : "Create tracking table"}
+            </button>
+          )}
+          {trackingOpen && trackingTable ? (
+            <div className="tracking-panel" role="dialog" aria-label={trackingTable.title || "Tracking table"}>
+              {trackingTable.title ? <h2>{trackingTable.title}</h2> : null}
+              <div className="tracking-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      {trackingTable.columns.map((column) => (
+                        <th key={column.key} style={column.width ? { width: column.width } : undefined}>
+                          {column.label}
+                        </th>
+                      ))}
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trackingTable.rows.map((row) => (
+                      <tr
+                        key={row.id}
+                        className={`tracking-row ${row.status}${row.messageId ? " linked" : ""}`}
+                        onClick={() => {
+                          if (!row.messageId) return;
+                          setTrackingOpen(false);
+                          jumpToMessage(row.messageId);
+                        }}
+                      >
+                        {trackingTable.columns.map((column) => (
+                          <td key={column.key}>{row.cells[column.key] ?? ""}</td>
+                        ))}
+                        <td>
+                          <span className={`tracking-pill ${row.status}`}>
+                            {trackingStatusLabel(row.status)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="tracking-updated">Updated {formatEdmontonTime(trackingTable.updatedAt)}</p>
+            </div>
+          ) : null}
+        </div>
         <button
           className="archive-btn"
           onClick={() => void props.onPatch({ archived: !thread.archived })}
@@ -1806,7 +1966,7 @@ function ChatPane(props: {
           return (
           <div
             key={message.id}
-            className={`message-stack ${message.sender}`}
+            className={`message-stack ${message.sender}${highlightId === message.id ? " tracking-highlight" : ""}`}
             data-message-id={message.id}
           >
           <div className={`message-row ${message.sender}`}>

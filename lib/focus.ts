@@ -4,6 +4,7 @@ import { isDemoMode, supabaseConfigured, supabaseRest } from "./supabase";
 import type { DataStage } from "./stage";
 import { parseImages, parseQuickReplies, safeHttpUrl, isFocusStatus } from "./validate";
 import { effectiveBuildRunning } from "./focus-activity";
+import { listTrackingSummaries } from "./tracking-store";
 import type { ChatMessage, FocusStatus, FocusThread, MessageSender, QuickReply } from "./types";
 
 type ThreadRow = {
@@ -76,6 +77,7 @@ function mapThread(row: ThreadRow): FocusThread {
     botWorkingNote: row.bot_working_note?.trim() || null,
     latestSender: null,
     latestMessageAt: null,
+    tracking: null,
     archived: Boolean(row.archived),
     lastViewedAt: row.last_viewed_at ? iso(row.last_viewed_at) : null,
     createdAt: iso(row.created_at),
@@ -203,6 +205,14 @@ async function withAwaitingDecision(
   });
 }
 
+async function withTracking(stage: DataStage, threads: FocusThread[]): Promise<FocusThread[]> {
+  const summaries = await listTrackingSummaries(stage);
+  return threads.map((thread) => ({
+    ...thread,
+    tracking: summaries.get(thread.id) ?? null,
+  }));
+}
+
 async function selectLocalThreads(id?: string): Promise<ThreadRow[]> {
   try {
     return await localSql<ThreadRow>(
@@ -244,10 +254,10 @@ export async function listThreads(stage: DataStage): Promise<FocusThread[]> {
     const rows = await supabaseRest<ThreadRow[]>(
       "ht_focus_threads?select=*&order=number.asc",
     );
-    return withAwaitingDecision(stage, rows.map(mapThread));
+    return withTracking(stage, await withAwaitingDecision(stage, rows.map(mapThread)));
   }
   const rows = await selectLocalThreads();
-  return withAwaitingDecision(stage, rows.map(mapThread));
+  return withTracking(stage, await withAwaitingDecision(stage, rows.map(mapThread)));
 }
 
 export async function getThread(stage: DataStage, id: string): Promise<FocusThread | null> {
@@ -255,10 +265,12 @@ export async function getThread(stage: DataStage, id: string): Promise<FocusThre
     const rows = await supabaseRest<ThreadRow[]>(
       `ht_focus_threads?id=eq.${encodeURIComponent(id)}&select=*`,
     );
-    return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
+    const thread = await withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
+    return thread ? (await withTracking(stage, [thread]))[0] ?? null : null;
   }
   const rows = await selectLocalThreads(id);
-  return withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
+  const thread = await withThreadDecision(stage, rows[0] ? mapThread(rows[0]) : null);
+  return thread ? (await withTracking(stage, [thread]))[0] ?? null : null;
 }
 
 export async function countMessages(stage: DataStage, focusId: string): Promise<number> {
@@ -286,6 +298,9 @@ export async function deleteFocusRows(stage: DataStage, id: string): Promise<boo
         body: JSON.stringify({ p_focus_id: id }),
       });
     } catch {
+      await supabaseRest(`ht_focus_tracking?focus_id=eq.${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
       await supabaseRest(`ht_messages?focus_id=eq.${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
@@ -296,6 +311,7 @@ export async function deleteFocusRows(stage: DataStage, id: string): Promise<boo
     return (await getThread(stage, id)) == null;
   }
   await localTransaction([
+    { text: "delete from ht_focus_tracking where focus_id = $1", params: [id] },
     { text: "delete from ht_messages where focus_id = $1", params: [id] },
     { text: "delete from ht_focus_threads where id = $1", params: [id] },
   ]);

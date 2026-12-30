@@ -1,0 +1,135 @@
+export const TRACKING_STATUSES = ["done", "in_flight", "not_started", "parked"] as const;
+
+export type TrackingStatus = (typeof TRACKING_STATUSES)[number];
+
+export type TrackingColumn = {
+  key: string;
+  label: string;
+  width?: number;
+};
+
+export type TrackingRow = {
+  id: string;
+  cells: Record<string, string>;
+  status: TrackingStatus;
+  messageId: string | null;
+  updatedAt: string | null;
+};
+
+export type TrackingTable = {
+  focusId: string;
+  title: string | null;
+  columns: TrackingColumn[];
+  rows: TrackingRow[];
+  updatedAt: string;
+  seenAt: string | null;
+  createdAt: string;
+};
+
+export type TrackingSummary = {
+  updatedAt: string;
+  seenAt: string | null;
+};
+
+const STATUS_LABEL: Record<TrackingStatus, string> = {
+  done: "Done",
+  in_flight: "In flight",
+  not_started: "Not started",
+  parked: "Parked",
+};
+
+export function isTrackingStatus(value: unknown): value is TrackingStatus {
+  return typeof value === "string" && (TRACKING_STATUSES as readonly string[]).includes(value);
+}
+
+export function trackingStatusLabel(status: TrackingStatus): string {
+  return STATUS_LABEL[status];
+}
+
+export function trackingHasUnseenUpdate(
+  updatedAt: string | null | undefined,
+  seenAt: string | null | undefined,
+): boolean {
+  if (!updatedAt) return false;
+  const updated = Date.parse(updatedAt);
+  if (!Number.isFinite(updated)) return false;
+  if (!seenAt) return true;
+  const seen = Date.parse(seenAt);
+  if (!Number.isFinite(seen)) return true;
+  return updated > seen;
+}
+
+export function parseTrackingColumns(value: unknown): TrackingColumn[] {
+  const raw = asArray(value);
+  const columns: TrackingColumn[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const key = typeof record.key === "string" ? record.key.trim() : "";
+    const label = typeof record.label === "string" ? record.label.trim() : "";
+    if (!key || !label) continue;
+    const width = typeof record.width === "number" && Number.isFinite(record.width) ? record.width : undefined;
+    columns.push(width == null ? { key, label } : { key, label, width });
+  }
+  return columns;
+}
+
+export function parseTrackingRows(value: unknown): TrackingRow[] {
+  const raw = asArray(value);
+  const rows: TrackingRow[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id.trim() : "";
+    if (!id) continue;
+    const cells: Record<string, string> = {};
+    if (record.cells && typeof record.cells === "object" && !Array.isArray(record.cells)) {
+      for (const [key, cell] of Object.entries(record.cells as Record<string, unknown>)) {
+        if (typeof cell === "string") cells[key] = cell;
+        else if (typeof cell === "number" || typeof cell === "boolean") cells[key] = String(cell);
+      }
+    }
+    const status = isTrackingStatus(record.status) ? record.status : "not_started";
+    const messageId =
+      typeof record.message_id === "string" && record.message_id.trim()
+        ? record.message_id.trim()
+        : typeof record.messageId === "string" && record.messageId.trim()
+          ? record.messageId.trim()
+          : null;
+    const updatedAt =
+      typeof record.updated_at === "string"
+        ? record.updated_at
+        : typeof record.updatedAt === "string"
+          ? record.updatedAt
+          : null;
+    rows.push({ id, cells, status, messageId, updatedAt });
+  }
+  return rows;
+}
+
+export function formatEdmontonTime(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Edmonton",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(date);
+}
+
+function asArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}

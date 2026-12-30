@@ -34,6 +34,7 @@ export type FocusThread = {
   botWorkingNote: string | null;
   latestSender: MessageSender | null;
   latestMessageAt: string | null;
+  tracking: { updatedAt: string; seenAt: string | null } | null;
   archived: boolean;
   lastViewedAt: string | null;
   createdAt: string;

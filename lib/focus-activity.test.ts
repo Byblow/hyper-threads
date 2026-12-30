@@ -29,6 +29,7 @@ function thread(patch: Partial<FocusThread> = {}): FocusThread {
     botWorkingNote: null,
     latestSender: "bot",
     latestMessageAt: "2026-12-29T11:59:00.000Z",
+    tracking: null,
     archived: false,
     lastViewedAt: null,
     createdAt: "2026-12-29T10:00:00.000Z",

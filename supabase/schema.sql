@@ -97,6 +97,23 @@ revoke all on public.ht_focus_threads from anon, authenticated;
 revoke all on public.ht_messages from anon, authenticated;
 revoke all on public.ht_bot_profile from anon, authenticated;
 
+-- Per-Focus tracking table. The bot writes columns_json and rows_json.
+-- The app reads the table and may update seen_at when a person opens it.
+create table if not exists public.ht_focus_tracking (
+  focus_id uuid primary key references public.ht_focus_threads(id) on delete cascade,
+  title text,
+  columns_json jsonb not null default '[]'::jsonb,
+  rows_json jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now(),
+  seen_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+alter table public.ht_focus_tracking enable row level security;
+revoke all on public.ht_focus_tracking from anon, authenticated;
+grant select, insert, update, delete, references, trigger, truncate
+  on public.ht_focus_tracking to service_role;
+
 -- Delete one Focus and its messages in a single transaction. The app calls this
 -- with the service role after it removes that Focus's ht-attachments objects.
 create or replace function public.ht_delete_focus(p_focus_id uuid)
@@ -106,6 +123,7 @@ security definer
 set search_path = public
 as $$
 begin
+  delete from public.ht_focus_tracking where focus_id = p_focus_id;
   delete from public.ht_messages where focus_id = p_focus_id;
   delete from public.ht_focus_threads where id = p_focus_id;
 end;

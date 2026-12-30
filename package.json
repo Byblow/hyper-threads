@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --import ./scripts/register-ts-ext.mjs --test lib/focus-activity.test.ts lib/delete-focus.test.ts lib/delete-focus-ui.test.ts"
+    "test": "node --experimental-strip-types --import ./scripts/register-ts-ext.mjs --test lib/focus-activity.test.ts lib/delete-focus.test.ts lib/delete-focus-ui.test.ts lib/tracking.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
