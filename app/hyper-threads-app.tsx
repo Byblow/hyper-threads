@@ -32,6 +32,8 @@ import {
 } from "@/lib/focus-activity";
 import {
   formatEdmontonTime,
+  isTrackingNumberColumn,
+  trackingColumnWidth,
   trackingHasUnseenUpdate,
   trackingStatusLabel,
   type TrackingTable,
@@ -1444,6 +1446,7 @@ function ChatPane(props: {
   const [trackingPending, setTrackingPending] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const trackingWrapRef = useRef<HTMLDivElement>(null);
+  const [trackingTop, setTrackingTop] = useState(72);
   const moreRef = useRef<HTMLDivElement>(null);
   const clockMinute = useSyncExternalStore(
     subscribeMessageClock,
@@ -1631,15 +1634,25 @@ function ChatPane(props: {
       event.preventDefault();
       setTrackingOpen(false);
     };
+    const onResize = () => placeTrackingPanel();
     window.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onResize);
     };
   }, [trackingOpen]);
 
+  function placeTrackingPanel() {
+    const header = trackingWrapRef.current?.closest(".chat-header");
+    if (!header) return;
+    setTrackingTop(Math.round(header.getBoundingClientRect().bottom + 8));
+  }
+
   async function openTrackingTable() {
+    placeTrackingPanel();
     const data = await readJson<{ table: TrackingTable | null }>(
       await fetch(`/api/focus/${thread.id}/tracking`),
     );
@@ -1780,18 +1793,41 @@ function ChatPane(props: {
             </button>
           )}
           {trackingOpen && trackingTable ? (
-            <div className="tracking-panel" role="dialog" aria-label={trackingTable.title || "Tracking table"}>
-              {trackingTable.title ? <h2>{trackingTable.title}</h2> : null}
+            <div
+              className="tracking-panel"
+              role="dialog"
+              aria-label={trackingTable.title || "Tracking table"}
+              style={{ top: trackingTop }}
+            >
+              <div className="tracking-panel-head">
+                <h2>{trackingTable.title || "Tracking table"}</h2>
+                <p className="tracking-updated">Updated {formatEdmontonTime(trackingTable.updatedAt)}</p>
+                <button
+                  type="button"
+                  className="tracking-close"
+                  aria-label="Close tracking table"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setTrackingOpen(false);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
               <div className="tracking-scroll">
-                <table>
+                <table className="tracking-table">
+                  <colgroup>
+                    <col style={{ width: 110 }} />
+                    {trackingTable.columns.map((column) => (
+                      <col key={column.key} style={{ width: trackingColumnWidth(column, trackingTable.columns) }} />
+                    ))}
+                  </colgroup>
                   <thead>
                     <tr>
-                      {trackingTable.columns.map((column) => (
-                        <th key={column.key} style={column.width ? { width: column.width } : undefined}>
-                          {column.label}
-                        </th>
-                      ))}
                       <th>Status</th>
+                      {trackingTable.columns.map((column) => (
+                        <th key={column.key}>{column.label}</th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -1805,20 +1841,54 @@ function ChatPane(props: {
                           jumpToMessage(row.messageId);
                         }}
                       >
-                        {trackingTable.columns.map((column) => (
-                          <td key={column.key}>{row.cells[column.key] ?? ""}</td>
-                        ))}
                         <td>
-                          <span className={`tracking-pill ${row.status}`}>
-                            {trackingStatusLabel(row.status)}
+                          <span className="tracking-cell">
+                            <span className={`tracking-pill ${row.status}`}>
+                              {trackingStatusLabel(row.status)}
+                            </span>
                           </span>
                         </td>
+                        {trackingTable.columns.map((column) => (
+                          <td key={column.key}>
+                            <span className="tracking-cell">{row.cells[column.key] ?? ""}</span>
+                          </td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                <div className="tracking-cards">
+                  {trackingTable.rows.map((row) => {
+                    const numberColumn = trackingTable.columns.find(isTrackingNumberColumn);
+                    return (
+                      <article
+                        key={row.id}
+                        className={`tracking-card tracking-row ${row.status}${row.messageId ? " linked" : ""}`}
+                        onClick={() => {
+                          if (!row.messageId) return;
+                          setTrackingOpen(false);
+                          jumpToMessage(row.messageId);
+                        }}
+                      >
+                        <div className="tracking-card-top">
+                          <span className={`tracking-pill ${row.status}`}>
+                            {trackingStatusLabel(row.status)}
+                          </span>
+                          {numberColumn ? <span>{row.cells[numberColumn.key] ?? ""}</span> : null}
+                        </div>
+                        {trackingTable.columns
+                          .filter((column) => !isTrackingNumberColumn(column))
+                          .map((column) => (
+                            <div key={column.key} className="tracking-card-field">
+                              <span>{column.label}</span>
+                              <strong>{row.cells[column.key] ?? ""}</strong>
+                            </div>
+                          ))}
+                      </article>
+                    );
+                  })}
+                </div>
               </div>
-              <p className="tracking-updated">Updated {formatEdmontonTime(trackingTable.updatedAt)}</p>
             </div>
           ) : null}
         </div>

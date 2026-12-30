@@ -107,6 +107,38 @@ export function parseTrackingRows(value: unknown): TrackingRow[] {
   return rows;
 }
 
+export function isTrackingNumberColumn(column: Pick<TrackingColumn, "key" | "label">): boolean {
+  const key = column.key.trim().toLowerCase();
+  const label = column.label.trim();
+  return label === "#" || key === "#" || key === "n" || key === "num" || key === "number";
+}
+
+export function isTrackingShortColumn(column: Pick<TrackingColumn, "key" | "label" | "width">): boolean {
+  if (isTrackingNumberColumn(column)) return false;
+  const key = column.key.trim().toLowerCase();
+  const label = column.label.trim().toLowerCase();
+  const short = new Set(["from", "to", "by", "who", "owner", "when", "date"]);
+  return short.has(key) || short.has(label);
+}
+
+export function trackingColumnWidth(
+  column: TrackingColumn,
+  columns: TrackingColumn[],
+): string {
+  if (isTrackingNumberColumn(column)) return "40px";
+  if (isTrackingShortColumn(column)) return "12%";
+  const flexible = columns.filter(
+    (item) => !isTrackingNumberColumn(item) && !isTrackingShortColumn(item),
+  );
+  const weights = flexible.map((item) => (item.width && item.width > 0 ? item.width : 1));
+  const total = weights.reduce((sum, value) => sum + value, 0) || 1;
+  const index = flexible.findIndex((item) => item.key === column.key);
+  const weight = weights[index] ?? 1;
+  const reserved = 110 + columns.filter(isTrackingNumberColumn).length * 40;
+  const shortCount = columns.filter(isTrackingShortColumn).length;
+  return `calc((100% - ${reserved}px - ${shortCount * 12}%) * ${(weight / total).toFixed(4)})`;
+}
+
 export function formatEdmontonTime(value: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return "";

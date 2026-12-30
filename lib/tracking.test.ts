@@ -4,6 +4,7 @@ import {
   formatEdmontonTime,
   parseTrackingColumns,
   parseTrackingRows,
+  trackingColumnWidth,
   trackingHasUnseenUpdate,
   trackingStatusLabel,
 } from "./tracking.ts";
@@ -38,6 +39,21 @@ describe("tracking status mapping", () => {
     ]);
     assert.equal(rows[0]?.status, "in_flight");
     assert.equal(rows[0]?.messageId, "21111111-1111-4111-8111-111111111101");
+  });
+});
+
+describe("tracking column layout", () => {
+  it("keeps Status and # narrow and treats stored widths as relative hints", () => {
+    const columns = [
+      { key: "n", label: "#", width: 400 },
+      { key: "from", label: "From", width: 12 },
+      { key: "item", label: "Item", width: 28 },
+    ];
+    assert.equal(trackingColumnWidth(columns[0]!, columns), "40px");
+    assert.equal(trackingColumnWidth(columns[1]!, columns), "12%");
+    const item = trackingColumnWidth(columns[2]!, columns);
+    assert.match(item, /^calc\(\(100% - 150px - 12%\)/);
+    assert.equal(item.includes("400"), false);
   });
 });
 

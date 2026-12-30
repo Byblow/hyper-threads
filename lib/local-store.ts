@@ -345,39 +345,43 @@ async function startLocal(): Promise<PGlite> {
   await db.query(
     `insert into ht_focus_tracking (focus_id, title, columns_json, rows_json, updated_at, seen_at)
      values ($1, $2, $3::jsonb, $4::jsonb, now(), null)
-     on conflict (focus_id) do nothing`,
+     on conflict (focus_id) do update
+       set title = excluded.title,
+           columns_json = excluded.columns_json,
+           rows_json = excluded.rows_json`,
     [
       "11111111-1111-4111-8111-111111111101",
       "Landing Page Redesign",
       JSON.stringify([
+        { key: "n", label: "#" },
         { key: "item", label: "Item", width: 180 },
-        { key: "owner", label: "Owner", width: 120 },
+        { key: "from", label: "From", width: 120 },
       ]),
       JSON.stringify([
         {
           id: "row-hero",
-          cells: { item: "Hero copy", owner: "You" },
+          cells: { n: "1", item: "Hero copy across the landing page header and the first screen", from: "You" },
           status: "in_flight",
           message_id: "21111111-1111-4111-8111-111111111101",
           updated_at: new Date().toISOString(),
         },
         {
           id: "row-nav",
-          cells: { item: "Nav links", owner: "Bot" },
+          cells: { n: "2", item: "Nav links", from: "Bot" },
           status: "done",
           message_id: null,
           updated_at: new Date().toISOString(),
         },
         {
           id: "row-footer",
-          cells: { item: "Footer", owner: "You" },
+          cells: { n: "3", item: "Footer", from: "You" },
           status: "not_started",
           message_id: null,
           updated_at: new Date().toISOString(),
         },
         {
           id: "row-later",
-          cells: { item: "Later pass", owner: "Bot" },
+          cells: { n: "4", item: "Later pass", from: "Bot" },
           status: "parked",
           message_id: null,
           updated_at: new Date().toISOString(),
