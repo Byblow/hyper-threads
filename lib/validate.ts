@@ -30,7 +30,7 @@ export function isStoredAttachmentUrl(value: string): boolean {
   return normalizeStoredAttachmentUrl(value) !== null;
 }
 
-const MAX_QUICK_REPLIES = 8;
+const MAX_QUICK_REPLIES = 12;
 const MAX_QUICK_REPLY_TEXT = 200;
 
 function clipQuickReplyText(value: unknown): string {

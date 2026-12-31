@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --grove: #0c1410;
   --moss: #1a2e24;
   --moss-2: #22382c;
@@ -25,6 +26,34 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(200, 168, 107, 0.28) rgba(12, 27, 21, 0.35);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: rgba(12, 27, 21, 0.35);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(200, 168, 107, 0.28);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 168, 107, 0.52);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
 }
 
 html,
@@ -35,6 +64,7 @@ body {
   color: var(--ivory);
   font-family: var(--font-outfit), sans-serif;
   overflow: hidden;
+  color-scheme: dark;
 }
 
 button,
@@ -1185,11 +1215,11 @@ button {
 .composer {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   border: 1px solid rgba(61, 107, 82, 0.8);
   background: rgba(26, 46, 36, 0.92);
-  border-radius: 999px;
-  padding: 8px 8px 8px 16px;
+  border-radius: 12px;
+  padding: 10px 12px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
 }
 
@@ -1201,9 +1231,28 @@ button {
   background: transparent;
   min-height: 36px;
   max-height: 156px;
-  padding: 6px 0;
+  padding: 6px 10px 6px 4px;
   line-height: 24px;
   overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(200, 168, 107, 0.28) transparent;
+}
+
+.composer textarea::-webkit-scrollbar {
+  width: 6px;
+}
+
+.composer textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.composer textarea::-webkit-scrollbar-thumb {
+  background: rgba(200, 168, 107, 0.28);
+  border-radius: 9999px;
+}
+
+.composer textarea::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 168, 107, 0.52);
 }
 
 .icon-btn,

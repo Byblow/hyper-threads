@@ -120,7 +120,7 @@ create or replace function public.ht_delete_focus(p_focus_id uuid)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   delete from public.ht_focus_tracking where focus_id = p_focus_id;
@@ -146,7 +146,8 @@ values (
     'image/gif',
     'video/mp4',
     'video/quicktime',
-    'video/webm'
+    'video/webm',
+    'video/x-m4v'
   ]
 )
 on conflict (id) do update
