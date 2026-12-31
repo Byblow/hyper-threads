@@ -1,3 +1,5 @@
+![Hyper-Threads demo](docs/hyper-threads.gif)
+
 # Hyper-Threads
 
 **Parallel focus-thread workspace for Grok Bot** — run multiple coding, design, and product workstreams side-by-side without tangling everything into one linear chat.
